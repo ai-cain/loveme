@@ -190,7 +190,7 @@ footer span { color: var(--accent); }
 .picker-refresh { border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; background: transparent; color: var(--sub); font-size: 11px; cursor: pointer; }
 .picker-refresh:hover { color: var(--text); border-color: var(--accent); }
 
-.onboarding { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.onboarding { grid-column: 1 / -1; min-height: 100vh; display: grid; place-items: center; padding: 24px; }
 .onboarding-card { width: min(560px, 100%); display: grid; gap: 14px; padding: 26px; border: 1px solid var(--border); border-radius: 18px; background: var(--panel); }
 .onboarding-card h1 { margin: 0; font-size: 22px; }
 .onboarding input:not([type="radio"]), .settings-card input:not([type="radio"]):not([type="checkbox"]) { width: 100%; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--input); padding: 9px 10px; font-size: 12px; }
