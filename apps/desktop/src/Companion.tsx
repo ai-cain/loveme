@@ -25,11 +25,11 @@ function CompanionFields({ draft, options, onChange }: { draft: Draft; options: 
   return (
     <>
       <div className="preference-field">
-        <label htmlFor="companion-name">Her name</label>
+        <label htmlFor="companion-name">Companion's name</label>
         <input id="companion-name" value={draft.name} maxLength={40} onChange={(event) => onChange({ ...draft, name: event.target.value })} />
       </div>
       <fieldset className="choice-group">
-        <legend>Her gender (how she speaks about herself)</legend>
+        <legend>Companion's gender (how it speaks about itself)</legend>
         {options.genders.map((gender) => (
           <label key={gender} className={`choice ${draft.companionGender === gender ? "is-selected" : ""}`}>
             <input type="radio" name="companion-gender" value={gender} checked={draft.companionGender === gender} onChange={() => onChange({ ...draft, companionGender: gender })} />
@@ -38,7 +38,7 @@ function CompanionFields({ draft, options, onChange }: { draft: Draft; options: 
         ))}
       </fieldset>
       <fieldset className="choice-group">
-        <legend>Your gender (how she addresses you)</legend>
+        <legend>Your gender (how your companion addresses you)</legend>
         {options.genders.map((gender) => (
           <label key={gender} className={`choice ${draft.userGender === gender ? "is-selected" : ""}`}>
             <input type="radio" name="user-gender" value={gender} checked={draft.userGender === gender} onChange={() => onChange({ ...draft, userGender: gender })} />
@@ -116,7 +116,7 @@ export function Onboarding({ request, onDone }: { request: Request; onDone: (set
   );
 }
 
-/** Settings card for her name, gender and mode. */
+/** Settings card for the companion's name, gender and mode. */
 export function CompanionSettings({ request, reply, onSaved }: { request: Request; reply: SettingsReply; onSaved: (settings: Settings) => void }) {
   const [draft, setDraft] = useState<Draft>({ name: reply.settings.companion_name, companionGender: reply.settings.companion_gender, userGender: reply.settings.user_gender, mode: reply.settings.mode });
   const [message, setMessage] = useState("");
@@ -134,7 +134,7 @@ export function CompanionSettings({ request, reply, onSaved }: { request: Reques
 
   return (
     <section className="settings-card" aria-labelledby="companion-title">
-      <div className="settings-card-heading"><span className="settings-icon">♡</span><div><h2 id="companion-title">Your companion</h2><p>Her name, gender and how she relates to you.</p></div></div>
+      <div className="settings-card-heading"><span className="settings-icon">♡</span><div><h2 id="companion-title">Your companion</h2><p>Name, gender and how your companion relates to you.</p></div></div>
       <CompanionFields draft={draft} options={reply.options} onChange={setDraft} />
       <div className="awareness-row">
         <button type="button" className="new-chat" disabled={!changed || !draft.name.trim()} onClick={() => void save()}>Save</button>
