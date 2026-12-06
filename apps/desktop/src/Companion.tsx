@@ -75,6 +75,7 @@ export function Onboarding({ request, onDone }: { request: Request; onDone: (set
   const [reply, setReply] = useState<SettingsReply | null>(null);
   const [draft, setDraft] = useState<Draft>({ name: "Loveme", companionGender: "neutral", userGender: "neutral", mode: "companion" });
   const [yourName, setYourName] = useState("");
+  const [windows, setWindows] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -108,6 +109,7 @@ export function Onboarding({ request, onDone }: { request: Request; onDone: (set
       await request("profile.set", { preferred_name: yourName.trim(), language, tone: profile.tone });
       const saved = await request<{ settings: Settings }>("settings.set", {
         companion_name: draft.name.trim(), companion_gender: draft.companionGender, user_gender: draft.userGender, mode: draft.mode, setup_done: true,
+        awareness: { windows },
       });
       onDone(saved.settings);
     } catch (failure) {
@@ -131,6 +133,13 @@ export function Onboarding({ request, onDone }: { request: Request; onDone: (set
               <input id="your-name" value={yourName} maxLength={80} autoFocus placeholder={t("onboarding.yourNamePlaceholder")} onChange={(event) => setYourName(event.target.value)} />
             </div>
             <CompanionFields draft={draft} options={reply.options} onChange={setDraft} />
+            <div className="preference-field">
+              <label className="switch source-row">
+                <input type="checkbox" role="switch" checked={windows} onChange={() => setWindows(!windows)} />
+                <span>{t("onboarding.windows", { companion: draft.name.trim() || "Loveme" })}</span>
+              </label>
+              <p className="field-hint">{t("onboarding.windowsHint")}</p>
+            </div>
             <button className="send" disabled={!yourName.trim() || !draft.name.trim() || saving}>{saving ? t("onboarding.saving") : t("onboarding.start")}</button>
             <button type="button" className="clear-button" onClick={() => setWelcomed(false)}>{t("onboarding.back")}</button>
           </>

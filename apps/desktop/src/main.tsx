@@ -60,6 +60,12 @@ function App() {
   const generation = useRef(0);
   const submitting = useRef(false);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const navigate = useCallback((view: Page) => {
     if (view === currentPage.current) return;
     currentPage.current = view;
@@ -340,7 +346,7 @@ function App() {
     </aside>
     <main className="main">
       <header className="top"><div><p className="eyebrow">{t("header.eyebrow")}</p><h1>{t(`title.${page}`)}</h1><p className="subtitle">{t(`subtitle.${page}`)}</p></div><button className="refresh" onClick={() => void load(page, after)} disabled={busy || loading} aria-label={t("header.refresh")}>↻</button></header>
-      {notice && <div className="notice" role="status">{notice}</div>}
+      {notice && <button type="button" className="toast" role="status" aria-label={t("toast.close")} onClick={() => setNotice("")}>{notice}</button>}
       <section className={`panel panel-${page}`} aria-label={page}>
         <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{t(`panel.${page}`)}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>{t("chat.newChat")}</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? t("chat.pillMock") : `${provider.name} · ${model || t("chat.pillCloud")}` : t("status.providerOff")}</span></div>}</div>
         {page === "chat" && providerNotice && <p className="consent-note" role="status">{providerNotice}</p>}

@@ -174,7 +174,7 @@
   "provider.notice.claude": "Chat sends your message, recent messages, and profile preferences to Anthropic through your signed-in claude CLI, in text-only mode.",
   "profile.interfaceLanguage": "Interface language",
   "see.title": "What I can see",
-  "see.lead": "Choose what {companion} may know about what you do on this computer. Everything is off until you turn it on.",
+  "see.lead": "Choose what {companion} may know about what you do on this computer. Open windows are on by default; everything else is off until you turn it on.",
   "see.windows": "Open windows and their titles (browser tabs, editor projects)",
   "see.music": "What is playing (music and videos)",
   "see.apps": "Running apps and their memory use",
@@ -191,5 +191,8 @@
   "see.previewTitle": "This is exactly what is added to each message:",
   "see.privacy": "While a source is on, its titles and names are sent to {provider} with each message. File contents and code are never read.",
   "see.failed": "Could not save. {error}",
-  "awareness.yourProvider": "your provider"
+  "awareness.yourProvider": "your provider",
+  "onboarding.windows": "Let {companion} see my open windows and their titles (browser tabs, editor projects)",
+  "onboarding.windowsHint": "Titles are sent to your AI connection with each message. You can turn it off or add more sources later in Settings.",
+  "toast.close": "Close notice"
 }

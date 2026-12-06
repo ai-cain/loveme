@@ -63,8 +63,9 @@ pub const MODES: [Mode; 4] = [
 
 const MAX_LIST: usize = 20;
 
-/// Which activity sources the user allowed. Everything is off by default.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Which activity sources the user allowed. Open windows are on by default
+/// (the first-run screen shows it pre-checked); everything else starts off.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Awareness {
     pub apps: bool,
     pub windows: bool,
@@ -73,6 +74,18 @@ pub struct Awareness {
     pub projects: Vec<String>,
     /// Anything containing one of these words is dropped before it is sent.
     pub ignore: Vec<String>,
+}
+
+impl Default for Awareness {
+    fn default() -> Self {
+        Self {
+            apps: false,
+            windows: true,
+            music: false,
+            projects: Vec::new(),
+            ignore: Vec::new(),
+        }
+    }
 }
 
 impl Awareness {
@@ -527,9 +540,16 @@ mod tests {
     }
 
     #[test]
-    fn awareness_is_off_by_default_validated_and_persisted() {
+    fn awareness_defaults_to_windows_only_validated_and_persisted() {
         let directory = scratch("awareness");
         let mut settings = Settings::default();
+        assert!(
+            settings.awareness.windows && !settings.awareness.music && !settings.awareness.apps
+        );
+        assert!(settings.awareness.projects.is_empty());
+        settings
+            .apply(&json!({"awareness": {"windows": false}}))
+            .unwrap();
         assert!(!settings.awareness.any());
         settings
             .apply(&json!({"awareness": {"windows": true, "music": true, "projects": ["/home/u/code/app", "/home/u/code/app"], "ignore": ["bank", "whatsapp"]}}))

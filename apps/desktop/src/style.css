@@ -193,7 +193,7 @@ footer span { color: var(--accent); }
 .onboarding { grid-column: 1 / -1; min-height: 100vh; display: grid; place-items: center; padding: 24px; }
 .onboarding-card { width: min(560px, 100%); display: grid; gap: 14px; padding: 26px; border: 1px solid var(--border); border-radius: 18px; background: var(--panel); }
 .onboarding-card h1 { margin: 0; font-size: 22px; }
-.onboarding input:not([type="radio"]), .settings-card input:not([type="radio"]):not([type="checkbox"]) { width: 100%; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--input); padding: 9px 10px; font-size: 12px; }
+.onboarding input:not([type="radio"]):not([type="checkbox"]), .settings-card input:not([type="radio"]):not([type="checkbox"]) { width: 100%; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--input); padding: 9px 10px; font-size: 12px; }
 .onboarding input:focus, .settings-card input:focus { border-color: rgba(240,139,180,.55); outline: 2px solid rgba(240,139,180,.15); }
 .choice-group { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .choice-group legend { color: var(--text); font-size: 10px; font-weight: 600; margin-bottom: 7px; padding: 0; }
@@ -221,3 +221,8 @@ footer span { color: var(--accent); }
 .path-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--sub); }
 .path-list code { overflow-wrap: anywhere; }
 .preview-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.6; color: var(--sub); background: var(--input); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin: 6px 0 0; }
+
+/* Notices float above the page so they never push the layout around. */
+.toast { position: fixed; top: 14px; right: 74px; z-index: 30; max-width: min(280px, calc(100vw - 300px)); text-align: left; cursor: pointer; font: inherit; font-size: 12px; line-height: 1.5; color: var(--text); border: 1px solid rgba(240,139,180,.4); background: var(--panel-raised); border-radius: 12px; padding: 11px 14px; box-shadow: 0 10px 30px rgba(0,0,0,.35); animation: toast-in .2s ease-out; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }

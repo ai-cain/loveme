@@ -260,6 +260,7 @@ mod tests {
     #[test]
     fn awareness_text_lists_only_what_was_enabled_and_never_claims_more() {
         let mut settings = Settings::default();
+        settings.awareness.windows = false;
         let off = awareness_context(&settings);
         assert!(off.contains("has not turned on any activity source"));
         assert!(off.contains("never claim you can see anything"));

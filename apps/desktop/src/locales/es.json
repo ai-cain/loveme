@@ -174,7 +174,7 @@
   "provider.notice.claude": "El chat envía tu mensaje, los mensajes recientes y tus preferencias de perfil a Anthropic a través de tu CLI de claude con sesión iniciada, solo en modo texto.",
   "profile.interfaceLanguage": "Idioma de la interfaz",
   "see.title": "Lo que puedo ver",
-  "see.lead": "Elige qué puede saber {companion} de lo que haces en este equipo. Todo está apagado hasta que lo actives.",
+  "see.lead": "Elige qué puede saber {companion} de lo que haces en este equipo. Las ventanas abiertas vienen activadas por defecto; todo lo demás está apagado hasta que lo actives.",
   "see.windows": "Ventanas abiertas y sus títulos (pestañas del navegador, proyectos del editor)",
   "see.music": "Lo que suena (música y videos)",
   "see.apps": "Apps abiertas y su uso de memoria",
@@ -191,5 +191,8 @@
   "see.previewTitle": "Esto es exactamente lo que se añade a cada mensaje:",
   "see.privacy": "Mientras una fuente esté activa, sus títulos y nombres se envían a {provider} con cada mensaje. Nunca se lee el contenido de archivos ni el código.",
   "see.failed": "No se pudo guardar. {error}",
-  "awareness.yourProvider": "tu proveedor"
+  "awareness.yourProvider": "tu proveedor",
+  "onboarding.windows": "Que {companion} vea mis ventanas abiertas y sus títulos (pestañas del navegador, proyectos del editor)",
+  "onboarding.windowsHint": "Los títulos se envían a tu conexión con la IA con cada mensaje. Puedes desactivarlo o añadir más fuentes después en Ajustes.",
+  "toast.close": "Cerrar aviso"
 }
