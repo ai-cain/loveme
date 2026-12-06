@@ -66,6 +66,8 @@ impl From<Option<Arc<CloudState>>> for ProviderHandle {
 
 pub struct Detected {
     pub id: &'static str,
+    /// Stable key the interface translates; `detail` is the English fallback.
+    pub code: &'static str,
     pub name: &'static str,
     pub available: bool,
     pub verified: bool,
@@ -106,45 +108,51 @@ fn codex_signed_in() -> Result<bool, &'static str> {
 }
 
 pub fn detect(has_openrouter_key: bool) -> Vec<Detected> {
-    let claude = match claude_signed_in() {
-        Ok(true) => (
-            true,
-            true,
-            "Signed in · uses your Claude subscription".to_owned(),
-        ),
-        Ok(false) => (
-            false,
-            true,
-            "Not signed in · run `claude` to log in".to_owned(),
-        ),
-        Err(reason) => (false, true, reason.to_owned()),
+    let cli = |status: Result<bool, &'static str>,
+               installed_hint: &'static str,
+               signed_in: (&'static str, &'static str)| match status {
+        Ok(true) => (true, signed_in.0, signed_in.1.to_owned()),
+        Ok(false) => (false, "not_signed_in", "Not signed in".to_owned()),
+        Err(reason) if reason.contains("not installed") => {
+            (false, "not_installed", reason.to_owned())
+        }
+        Err(reason) => (false, "unreadable", format!("{installed_hint}: {reason}")),
     };
-    let codex = match codex_signed_in() {
-        Ok(true) => (
-            false,
-            true,
-            "Signed in · chat support is not available yet".to_owned(),
+    let claude = cli(
+        claude_signed_in(),
+        "Claude CLI",
+        ("signed_in", "Signed in · uses your subscription"),
+    );
+    // Codex is detected, but there is no chat adapter for it yet.
+    let (_, codex_code, codex_detail) = cli(
+        codex_signed_in(),
+        "Codex CLI",
+        (
+            "chat_unsupported",
+            "Signed in · chat support is not available yet",
         ),
-        Ok(false) => (false, true, "Not signed in".to_owned()),
-        Err(reason) => (false, true, reason.to_owned()),
-    };
+    );
+    let codex = (false, codex_code, codex_detail);
     vec![
         Detected {
             id: "claude",
+            code: claude.1,
             name: "Claude CLI",
             available: claude.0,
-            verified: claude.1,
+            verified: true,
             detail: claude.2,
         },
         Detected {
             id: "codex",
+            code: codex.1,
             name: "Codex CLI",
             available: codex.0,
-            verified: codex.1,
+            verified: true,
             detail: codex.2,
         },
         Detected {
             id: "ovh",
+            code: "anonymous",
             name: "OVHcloud",
             available: true,
             verified: false,
@@ -152,6 +160,11 @@ pub fn detect(has_openrouter_key: bool) -> Vec<Detected> {
         },
         Detected {
             id: "openrouter",
+            code: if has_openrouter_key {
+                "key_found"
+            } else {
+                "needs_key"
+            },
             name: "OpenRouter",
             available: has_openrouter_key,
             verified: false,
@@ -163,6 +176,7 @@ pub fn detect(has_openrouter_key: bool) -> Vec<Detected> {
         },
         Detected {
             id: "mock",
+            code: "simulated",
             name: "Mock",
             available: true,
             verified: true,
@@ -316,6 +330,7 @@ fn execute(
                         "available": provider.available,
                         "verified": provider.verified,
                         "detail": provider.detail,
+                        "detail_code": provider.code,
                     })
                 })
                 .collect();

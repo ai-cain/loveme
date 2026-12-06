@@ -23,9 +23,10 @@ test('profile preferences are normalized to the daemon contract', () => {
   assert.deepEqual(normalizeProfile('  Alex  ', 'es', 'playful'), {
     preferred_name: 'Alex', language: 'es', tone: 'playful',
   });
-  assert.deepEqual(normalizeProfile('', 'fr', 'hostile'), {
-    preferred_name: null, language: 'auto', tone: 'warm',
+  assert.deepEqual(normalizeProfile('', 'pt-BR', 'hostile'), {
+    preferred_name: null, language: 'pt-BR', tone: 'warm',
   });
+  assert.equal(normalizeProfile('', 'not a tag', 'warm').language, 'auto');
 });
 
 test('only the latest response for the active view can update state', () => {

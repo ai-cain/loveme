@@ -95,6 +95,33 @@ pub fn valid_name(name: &str) -> bool {
         && !trimmed.chars().any(char::is_control)
 }
 
+/// `auto`, or a BCP 47-like tag such as `en`, `es` or `pt-BR`, so adding a
+/// language never needs a code change here.
+pub fn valid_language(tag: &str) -> bool {
+    if tag == "auto" {
+        return true;
+    }
+    let mut parts = tag.split('-');
+    let primary = parts.next().unwrap_or_default();
+    (2..=3).contains(&primary.len())
+        && primary.chars().all(|c| c.is_ascii_alphabetic())
+        && tag.len() <= 35
+        && parts.clone().count() <= 3
+        && parts.all(|part| {
+            (2..=8).contains(&part.len()) && part.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+}
+
+/// The instruction that sets the reply language.
+pub fn language_instruction(tag: &str) -> String {
+    match tag {
+        "auto" => "Reply in the language the user is currently using.".to_owned(),
+        "en" => "Reply in English.".to_owned(),
+        "es" => "Reply in Spanish.".to_owned(),
+        other => format!("Reply in the language identified by the BCP 47 tag {other}."),
+    }
+}
+
 /// A model id is passed to a provider or CLI, so it must not look like a flag.
 pub fn valid_model(model: &str) -> bool {
     !model.is_empty()
@@ -340,6 +367,21 @@ mod tests {
         assert_eq!(reloaded.mode, "intense");
         assert!(reloaded.setup_done);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn languages_are_tags_not_a_fixed_list() {
+        for tag in ["auto", "en", "es", "fr", "pt-BR", "zh-Hant-TW"] {
+            assert!(valid_language(tag), "{tag}");
+        }
+        for tag in ["", "e", "english", "--flag", "en US", "en-", "a-b-c-d-e-f"] {
+            assert!(!valid_language(tag), "{tag}");
+        }
+        assert_eq!(
+            language_instruction("fr"),
+            "Reply in the language identified by the BCP 47 tag fr."
+        );
+        assert_eq!(language_instruction("es"), "Reply in Spanish.");
     }
 
     #[test]

@@ -1,3 +1,5 @@
+import { validLanguageTag } from './i18n-core.mjs';
+
 /** Keep at most 100 previous cursor positions after a successful page load. */
 export function pageForward(previous, current) {
   return [...previous.slice(-99), current];
@@ -51,7 +53,7 @@ export function preferredNameValue(value) {
 export function normalizeProfile(name, language, tone) {
   return {
     preferred_name: preferredNameValue(name),
-    language: ['auto', 'en', 'es'].includes(language) ? language : 'auto',
+    language: language === 'auto' || validLanguageTag(language) ? language : 'auto',
     tone: ['warm', 'playful', 'direct'].includes(tone) ? tone : 'warm',
   };
 }

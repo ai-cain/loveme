@@ -17,6 +17,7 @@ Delivery: local work; verification uses the relevant Cargo and frontend checks.
 - S10: "pero lea el plan que de la nada me diga que hago que me diga si voy bien etc o sea que se envie mensaje   solo y me responda tipo de l anda vas bien, veo un bugs corrigiendo o cosas asi mee ntiendes o que incluso lea titulos de commit me entiendes claro debe usar siempre el modelo mas  pequeño xd" — Loveme sends messages on its own, using the plan, commit titles and changed file names of a project folder the user chooses (opt-in), always with the smallest available model. Assumption: it speaks only when something changed, never reads diff contents.
 - S11: "ademas debe existir settings si donde cambio el provider, lenaguajes, ademas el nombre de la chica oe so debe salir al ahora se llama loveme pero puedes cambairle de nombre, ademas el nombre que tu te llamas eso debe estar al inicio en configuracion no puede avanzar sin poner esos nombres claro en nombre de la persona dejar en loveme quizas o u otro nombre ademas de poner genero masuclino feminimo neutral, estado tocia intensa etc etc ya te dije son modos" — first-run setup that requires the user's name and the companion's name (default Loveme), plus two genders (feminine, masculine, neutral), her own and the user's, and a mode; all editable later in Settings together with provider and language.
 - S12: "quiero alg generico en modelos nada hardcodeado es decir si pongo un modelo debe respetar ese modelo" and "en el cli debe salir que modelo usar y poner no si es claude elegir al modelo mas pequeño siempre poner eso o por alli en este caso haiku no siempre y persistente eso" — any well-formed model id is respected and persisted per provider; Claude defaults to its smallest model (haiku) unless the user chooses another; the model is shown in the terminal and desktop interfaces.
+- S13: "falta algo, soporte de idioma un i18n no se pero falta no que al inicio salga poner tu idioma quizas bienvenido etc" and "si ingles espaol default ingles" — a welcome screen that asks for the language first, interface translated into English and Spanish with English as the default; languages are locale files, so adding one needs no code change. Assumption: the chosen language also becomes the reply language; terminal and daemon error texts stay in English for now.
 
 ## Tasks
 
@@ -29,6 +30,7 @@ Delivery: local work; verification uses the relevant Cargo and frontend checks.
 - T7 (S2, S5–S7): desktop visual redesign and profile controls — done, including new chat, live streaming and opt-in desktop awareness.
 - T8 (S8): audio capture/transcription/speech integration — pending; T6/T7 are settled.
 - T9 (S9, S10): companion modes and proactive messages — modes and persona prompt done (settings.json, mode table); proactive engine (unprompted messages from plan and commit titles) pending.
+- T11 (S13): desktop i18n — done: welcome screen, English and Spanish locale files, key-parity test, language tags instead of a fixed list in the daemon.
 - T10 (S11, S12): first-run setup, companion settings, free-form persisted models, model shown in the terminal — done.
 
 ## Log
@@ -53,3 +55,6 @@ Delivery: local work; verification uses the relevant Cargo and frontend checks.
 - L14: "mal ps debe salir okay en el cli debe salir que modelo usar y poner no si es claude elegir al modelo mas pequeño siempre poner eso o por alli en este caso haiku no siempre y persistente eso"
 - T10 evidence: workspace tests, clippy -D warnings and desktop tests pass; a real daemon run with the signed-in Claude CLI used haiku by default, applied the companion name and the user's name, rejected a flag-like model id and wrote settings.json with mode 0600. OpenRouter keeps its fixed free model because its adapter verifies free pricing.
 - L15: "gender es de la ia o de mi pner eso porfa" — the single gender field was ambiguous; it is now split into her gender and the user's gender, each labelled in the interface.
+- L16: "falta algo, soporte de idioma un i18n no se pero falta no que al inicio salga poner tu idioma quizas bienvenido etc no se que opinas"
+- L17: "hazlo si ingles espaol default ingles"
+- T11 evidence: desktop tests (including a key and placeholder parity check between locales), tsc, build, workspace tests and clippy pass; the welcome, chat, connection picker and settings screens were rendered in Chromium in Spanish with a mocked daemon.

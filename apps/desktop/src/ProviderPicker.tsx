@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useI18n } from "./i18n";
 
-export type Connection = { id: string; name: string; available: boolean; verified: boolean; detail: string };
+export type Connection = { id: string; name: string; available: boolean; verified: boolean; detail: string; detail_code?: string };
 type Listing = { active: string; providers: Connection[] };
 
 type Props = {
@@ -10,9 +11,11 @@ type Props = {
   /** Shown instead of a close button when there is no connection yet. */
   required: boolean;
   onClose: () => void;
+  companion: string;
 };
 
-export function ProviderPicker({ request, onChanged, required, onClose }: Props) {
+export function ProviderPicker({ request, onChanged, required, onClose, companion }: Props) {
+  const { t } = useI18n();
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState("");
   const [switching, setSwitching] = useState("");
@@ -43,14 +46,12 @@ export function ProviderPicker({ request, onChanged, required, onClose }: Props)
 
   return (
     <section className="picker" aria-labelledby="picker-title">
-      <h2 id="picker-title">{required ? "Connect Loveme to an AI" : "Change provider"}</h2>
+      <h2 id="picker-title">{required ? t("picker.requiredTitle", { companion }) : t("picker.changeTitle")}</h2>
       <p className="picker-lead">
-        {required
-          ? "Loveme needs a working connection before you can chat. Pick one that is ready."
-          : "Choose which connection answers your messages. Your conversations stay the same."}
+        {required ? t("picker.requiredLead", { companion }) : t("picker.changeLead")}
       </p>
       {error && <p className="notice" role="alert">{error}</p>}
-      {!listing && !error && <p className="picker-lead">Checking your connections…</p>}
+      {!listing && !error && <p className="picker-lead">{t("picker.checking")}</p>}
       <ul className="picker-list">
         {listing?.providers.map((connection) => {
           const active = listing.active === connection.id;
@@ -58,20 +59,20 @@ export function ProviderPicker({ request, onChanged, required, onClose }: Props)
             <li key={connection.id} className={`picker-item ${connection.available ? "" : "is-off"} ${active ? "is-active" : ""}`}>
               <div>
                 <strong>{connection.name}</strong>
-                {active && <span className="picker-badge">In use</span>}
-                {connection.available && !connection.verified && <span className="picker-badge picker-badge-soft">Not verified</span>}
-                <small>{connection.detail}</small>
+                {active && <span className="picker-badge">{t("picker.inUse")}</span>}
+                {connection.available && !connection.verified && <span className="picker-badge picker-badge-soft">{t("picker.notVerified")}</span>}
+                <small>{connection.detail_code ? t(`detail.${connection.detail_code}`, {}, connection.detail) : connection.detail}</small>
               </div>
               <button type="button" disabled={!connection.available || active || switching !== ""} onClick={() => void choose(connection.id)}>
-                {switching === connection.id ? "Connecting…" : active ? "Selected" : "Use"}
+                {switching === connection.id ? t("picker.connecting") : active ? t("picker.selected") : t("picker.use")}
               </button>
             </li>
           );
         })}
       </ul>
       <div className="picker-actions">
-        <button type="button" className="picker-refresh" onClick={() => void refresh()}>Check again</button>
-        {!required && <button type="button" className="picker-refresh" onClick={onClose}>Close</button>}
+        <button type="button" className="picker-refresh" onClick={() => void refresh()}>{t("picker.checkAgain")}</button>
+        {!required && <button type="button" className="picker-refresh" onClick={onClose}>{t("picker.close")}</button>}
       </div>
     </section>
   );

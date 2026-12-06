@@ -697,7 +697,7 @@ fn profile(request: Request, storage: &Mutex<rusqlite::Connection>) -> loveme_pr
                 let language = params
                     .get("language")
                     .and_then(serde_json::Value::as_str)
-                    .filter(|language| matches!(*language, "auto" | "en" | "es"))
+                    .filter(|language| companion::valid_language(language))
                     .ok_or_else(invalid)?;
                 let tone = params
                     .get("tone")
@@ -891,11 +891,7 @@ fn cloud_context(
         || "No preferred name is set; do not invent or assume one.".to_owned(),
         |name| format!("The user's preferred name is {name}; use it naturally and sparingly."),
     );
-    let language_instruction = match profile.language.as_str() {
-        "en" => "Reply in English.",
-        "es" => "Reply in Spanish.",
-        _ => "Reply in the language the user is currently using.",
-    };
+    let language_instruction = companion::language_instruction(&profile.language);
     let tone_instruction = match profile.tone.as_str() {
         "playful" => "Use a playful tone while staying helpful.",
         "direct" => "Use a concise, direct tone.",
@@ -1663,7 +1659,7 @@ mod tests {
         let invalid = profile(
             request(
                 "profile.set",
-                serde_json::json!({"preferred_name":"","language":"fr","tone":"playful"}),
+                serde_json::json!({"preferred_name":"","language":"not a tag!","tone":"playful"}),
             ),
             &storage,
         );
