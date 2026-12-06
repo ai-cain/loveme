@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import { isCurrent, pageBackward, pageForward, requestId, providerInfo, normalizeProfile } from "./logic.mjs";
+import { isCurrent, pageBackward, pageForward, requestId, definitiveChatFailure, providerInfo, normalizeProfile } from "./logic.mjs";
 
 type Page = "chat" | "tasks" | "memory" | "settings";
 type Message = { role: string; content: string };
@@ -161,6 +161,12 @@ function App() {
             setProvider(null);
             setNotice("Chat provider could not be verified. Your message is still in the input.");
           }
+        }
+      } else if (view === "chat" && definitiveChatFailure(error) !== null) {
+        pending.current.chat.delete(text);
+        if (view === currentPage.current) {
+          setNotice(`${provider?.name ?? "The provider"} could not answer: ${definitiveChatFailure(error)}. Your message is still in the input; you can try again.`);
+          await load(view, cursor);
         }
       } else if (view === currentPage.current) setNotice(`Result unknown. ${editingMemory ? "Refresh to check." : "Retry the same text to use the same request."} ${String(error)}`);
     } finally { submitting.current = false; setBusy(false); }

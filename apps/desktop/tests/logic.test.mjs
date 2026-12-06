@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isCurrent, pageBackward, pageForward, requestId, providerInfo, preferredNameValue, normalizeProfile } from '../src/logic.mjs';
+import { isCurrent, pageBackward, pageForward, requestId, definitiveChatFailure, providerInfo, preferredNameValue, normalizeProfile } from '../src/logic.mjs';
 
 test('provider status identifies remote data transfer and fails closed on unknown values', () => {
   assert.deepEqual(providerInfo('mock'), { id: 'mock', name: 'Mock', notice: '' });
@@ -52,4 +52,16 @@ test('retry reuses its id, different operations get fresh ids', () => {
   assert.equal(requestId(pending, 'first', makeId), 'request-1');
   pending.delete('first');
   assert.equal(requestId(pending, 'first', makeId), 'request-3');
+});
+
+test('definitive chat failures expose the provider error and allow a fresh request', () => {
+  assert.equal(definitiveChatFailure('QUOTA_EXCEEDED: Provider rate limit reached'), 'Provider rate limit reached');
+  assert.equal(definitiveChatFailure(new Error('PROVIDER_UNAVAILABLE: Check the provider API key')), 'Check the provider API key');
+  assert.equal(definitiveChatFailure('CANCELLED: Chat request cancelled'), 'Chat request cancelled');
+});
+
+test('uncertain chat outcomes keep the same request ID', () => {
+  assert.equal(definitiveChatFailure('INTERNAL: Unable to persist chat response'), null);
+  assert.equal(definitiveChatFailure('CONFLICT: Request ID was already used or has an uncertain result'), null);
+  assert.equal(definitiveChatFailure('connection reset'), null);
 });

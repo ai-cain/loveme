@@ -16,6 +16,15 @@ export function requestId(pending, text, makeId) {
   return id;
 }
 
+const DEFINITIVE_CHAT_CODES = ['QUOTA_EXCEEDED', 'PROVIDER_UNAVAILABLE', 'CANCELLED'];
+
+/** Return the provider message when a chat turn definitively failed, so a fresh request may be sent; otherwise null. */
+export function definitiveChatFailure(error) {
+  const text = String(error instanceof Error ? error.message : error);
+  const code = DEFINITIVE_CHAT_CODES.find((candidate) => text.startsWith(`${candidate}: `));
+  return code === undefined ? null : text.slice(code.length + 2);
+}
+
 /** A late response may only update the view that requested it. */
 export function isCurrent(sequence, latest, view, activeView) {
   return sequence === latest && view === activeView;
