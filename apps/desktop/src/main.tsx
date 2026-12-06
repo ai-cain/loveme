@@ -99,6 +99,10 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (page !== "chat") setPickerOpen(false);
+  }, [page]);
+
+  useEffect(() => {
     if (page === "chat" && stickToBottom.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [messages, live, page]);
 
@@ -277,6 +281,7 @@ function App() {
     conversation.current = `chat-${crypto.randomUUID()}`;
     localStorage.setItem("loveme.conversation", conversation.current);
     pending.current.chat.clear();
+    setPickerOpen(false);
     stickToBottom.current = true;
     setLive(null); setMessages([]); setInput(""); setPrevious([]); setNext(null); setAfter(0);
     setNotice("New chat started. Your earlier messages are still saved.");
@@ -318,7 +323,7 @@ function App() {
       <header className="top"><div><p className="eyebrow">YOUR LITTLE CORNER</p><h1>{page === "chat" ? "A moment together." : page === "tasks" ? "A little more organised." : page === "memory" ? "Things worth remembering." : "Your companion, your way."}</h1><p className="subtitle">{page === "chat" ? "A little company for whatever you’re working on." : page === "tasks" ? "Keep track of what you want to do." : page === "memory" ? "A space for the things you choose to share." : "A few little details to make this feel like yours."}</p></div><button className="refresh" onClick={() => void load(page, after)} disabled={busy || loading} aria-label="Refresh current view">↻</button></header>
       {notice && <div className="notice" role="status">{notice}</div>}
       <section className={`panel panel-${page}`} aria-label={page}>
-        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => setPickerOpen(true)}>Change provider</button><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>+ New chat</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span></div>}</div>
+        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>+ New chat</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span></div>}</div>
         {page === "chat" && provider?.notice && <p className="consent-note" role="status">{provider.notice}</p>}
         <div className="content" ref={scroller} onScroll={(event) => { const el = event.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
           {page === "chat" && (noProvider || pickerOpen) && <ProviderPicker request={request} required={noProvider} onChanged={(id) => void providerChanged(id)} onClose={() => setPickerOpen(false)} />}
