@@ -1877,7 +1877,7 @@ mod tests {
         assert_eq!(context.last().unwrap().content, "current question");
         assert!(context.iter().all(|item| item.content != "private other"));
         assert!(context.iter().map(|item| item.content.len()).sum::<usize>() <= MAX_CONTEXT_BYTES);
-        assert_eq!(context[0].content.starts_with("You are loveme"), true);
+        assert!(context[0].content.starts_with("You are loveme"));
         assert_eq!(context[1].content, "user-5");
         db.execute(
             "UPDATE turns SET status = 'failed' WHERE request_id = 'current'",
