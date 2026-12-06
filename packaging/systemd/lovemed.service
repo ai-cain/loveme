@@ -1,0 +1,11 @@
+[Unit]
+Description=loveme companion daemon
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lovemed
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

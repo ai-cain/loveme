@@ -1,0 +1,17 @@
+[package]
+name = "lovemed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+loveme-protocol = { path = "../../crates/protocol" }
+loveme-storage = { path = "../../crates/storage" }
+loveme-providers = { path = "../../crates/providers" }
+loveme-memory = { path = "../../crates/memory" }
+loveme-tasks = { path = "../../crates/tasks" }
+loveme-system = { path = "../../crates/system" }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "signal", "sync"] }
+libc = "0.2"

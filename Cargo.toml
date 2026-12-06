@@ -1,0 +1,8 @@
+[workspace]
+members = ["apps/daemon", "apps/terminal", "crates/core", "crates/protocol", "crates/storage", "crates/providers", "crates/tasks", "crates/memory", "crates/audio", "crates/system"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"

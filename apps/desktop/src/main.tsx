@@ -1,0 +1,278 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
+import "./style.css";
+import { isCurrent, pageBackward, pageForward, requestId, providerInfo, normalizeProfile } from "./logic.mjs";
+
+type Page = "chat" | "tasks" | "memory" | "settings";
+type Message = { role: string; content: string };
+type Task = { id: string; title: string; status: string };
+type Memory = { id: string; category: string; content: string };
+type Language = "auto" | "en" | "es";
+type Tone = "warm" | "playful" | "direct";
+type Profile = { preferred_name: string | null; language: Language; tone: Tone };
+type PageResult<T> = { next_cursor: number | null } & T;
+
+async function request<T>(method: string, params: object, id = crypto.randomUUID()): Promise<T> {
+  return invoke<T>("daemon_request", { method, params, id });
+}
+
+function App() {
+  const [page, setPage] = useState<Page>("chat");
+  const [theme, setTheme] = useState<"light" | "dark">(() => matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [input, setInput] = useState("");
+  const [notice, setNotice] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [provider, setProvider] = useState<{ id: string; name: string; notice: string } | null>(null);
+  const [preferredName, setPreferredName] = useState("");
+  const [nameDraft, setNameDraft] = useState("");
+  const [language, setLanguage] = useState<Language>("auto");
+  const [languageDraft, setLanguageDraft] = useState<Language>("auto");
+  const [tone, setTone] = useState<Tone>("warm");
+  const [toneDraft, setToneDraft] = useState<Tone>("warm");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [after, setAfter] = useState(0);
+  const [next, setNext] = useState<number | null>(null);
+  const [previous, setPrevious] = useState<number[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState<Memory | null>(null);
+  const pending = useRef<Record<Page, Map<string, string>>>({ chat: new Map(), tasks: new Map(), memory: new Map(), settings: new Map() });
+  const currentPage = useRef<Page>("chat");
+  const generation = useRef(0);
+  const submitting = useRef(false);
+
+  const navigate = useCallback((view: Page) => {
+    if (view === currentPage.current) return;
+    currentPage.current = view;
+    generation.current += 1;
+    setPage(view);
+  }, []);
+
+  const load = useCallback(async (view: Page, cursor: number): Promise<boolean> => {
+    const sequence = ++generation.current;
+    setLoading(true);
+    try {
+      if (view === "settings") {
+        const profile = await request<Profile>("profile.get", {});
+        if (!isCurrent(sequence, generation.current, view, currentPage.current)) return false;
+        const name = profile.preferred_name ?? "";
+        setPreferredName(name);
+        setNameDraft(name);
+        setLanguage(profile.language ?? "auto");
+        setLanguageDraft(profile.language ?? "auto");
+        setTone(profile.tone ?? "warm");
+        setToneDraft(profile.tone ?? "warm");
+        setConnected(true); setNotice(""); setAfter(cursor);
+        return true;
+      }
+      const method = view === "chat" ? "chat.history" : view === "tasks" ? "tasks.list" : "memory.list";
+      const params = view === "chat" ? { conversation_id: "default", after: cursor } : view === "tasks" ? { limit: 50, after: cursor } : { after: cursor };
+      const data = await request<PageResult<{ messages?: Message[]; tasks?: Task[]; memories?: Memory[] }>>(method, params);
+      if (!isCurrent(sequence, generation.current, view, currentPage.current)) return false;
+      if (view === "chat") setMessages(data.messages ?? []);
+      else if (view === "tasks") setTasks(data.tasks ?? []);
+      else setMemories(data.memories ?? []);
+      setNext(data.next_cursor); setConnected(true); setNotice(""); setAfter(cursor);
+      return true;
+    } catch (error) {
+      if (isCurrent(sequence, generation.current, view, currentPage.current)) {
+        setConnected(false); setNotice(String(error));
+      }
+      return false;
+    } finally {
+      if (sequence === generation.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void request<{ provider?: string }>("status.get", {}).then((status) => {
+      if (active) setProvider(providerInfo(status.provider));
+    }).catch(() => { if (active) setProvider(null); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    setAfter(0); setPrevious([]); setNext(null); setInput(""); setEditing(null);
+    void load(page, 0);
+    return () => { generation.current += 1; };
+  }, [page, load]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const views: Record<string, Page> = { "1": "chat", "2": "tasks", "3": "memory", "4": "settings" };
+      if (views[event.key]) { event.preventDefault(); navigate(views[event.key]); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate]);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    const text = input.trim();
+    if (!text || busy || loading || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    const view = page;
+    if (view === "chat") {
+      try {
+        const status = await request<{ provider?: string }>("status.get", {});
+        const current = providerInfo(status.provider);
+        if (!current || current.name !== provider?.name) {
+          setProvider(current);
+          setNotice(current ? "The chat provider changed. Review the notice before sending." : "Chat provider could not be verified.");
+          submitting.current = false;
+          setBusy(false);
+          return;
+        }
+      } catch (error) {
+        setProvider(null);
+        setNotice(`Chat provider could not be verified. ${String(error)}`);
+        submitting.current = false;
+        setBusy(false);
+        return;
+      }
+    }
+    const cursor = after;
+    const editingMemory = editing;
+    if (view === "memory" && !editingMemory && !window.confirm("Save this memory locally? You can delete it later.")) { submitting.current = false; setBusy(false); return; }
+    const method = view === "chat" ? "chat.send" : view === "tasks" ? "tasks.create" : editingMemory ? "memory.update" : "memory.create";
+    const id = (!editingMemory ? requestId(pending.current[view], text, () => crypto.randomUUID()) : crypto.randomUUID()) as `${string}-${string}-${string}-${string}-${string}`;
+    const params = view === "chat" ? { conversation_id: "default", text, expected_provider: provider?.id } : view === "tasks" ? { title: text } : editingMemory ? { id: editingMemory.id, category: editingMemory.category, content: text } : { category: "preference", content: text, consent: true };
+    try {
+      const result = await request<{ updated?: boolean }>(method, params, id);
+      if (editingMemory && result.updated !== true) throw new Error("Memory no longer exists. Refresh the list.");
+      if (!editingMemory) pending.current[view].delete(text);
+      if (view === currentPage.current) { setInput(""); setEditing(null); await load(view, cursor); }
+    } catch (error) {
+      if (view === "chat" && String(error).includes("CONFLICT: Active provider changed; check status before sending")) {
+        pending.current.chat.delete(text);
+        try {
+          const status = await request<{ provider?: string }>("status.get", {});
+          if (view === currentPage.current) {
+            setProvider(providerInfo(status.provider));
+            setNotice("The chat provider changed. Review the notice before sending.");
+          }
+        } catch {
+          if (view === currentPage.current) {
+            setProvider(null);
+            setNotice("Chat provider could not be verified. Your message is still in the input.");
+          }
+        }
+      } else if (view === currentPage.current) setNotice(`Result unknown. ${editingMemory ? "Refresh to check." : "Retry the same text to use the same request."} ${String(error)}`);
+    } finally { submitting.current = false; setBusy(false); }
+  }
+
+  async function action(method: string, id: string) {
+    if (method === "memory.delete" && !window.confirm("Delete this memory?")) return;
+    const view = page;
+    const cursor = after;
+    setBusy(true);
+    try {
+      const result = await request<{ deleted?: boolean }>(method, { id });
+      if (method === "memory.delete" && result.deleted !== true) throw new Error("Memory no longer exists. Refresh the list.");
+      if (view === currentPage.current) { setEditing(null); setInput(""); await load(view, cursor); }
+    } catch (error) { if (view === currentPage.current) setNotice(`Action result unknown. Refresh to check: ${String(error)}`); }
+    finally { setBusy(false); }
+  }
+
+  async function saveProfile(event: React.FormEvent) {
+    event.preventDefault();
+    if (savingProfile || loading) return;
+    const value = normalizeProfile(nameDraft, languageDraft, toneDraft);
+    setSavingProfile(true);
+    try {
+      const profile = await request<Profile>("profile.set", value);
+      const saved = profile.preferred_name ?? "";
+      setPreferredName(saved);
+      setNameDraft(saved);
+      setLanguage(profile.language);
+      setLanguageDraft(profile.language);
+      setTone(profile.tone);
+      setToneDraft(profile.tone);
+      setNotice("Your profile is saved. ♡");
+    } catch (error) {
+      setNotice(`Could not save your profile. ${String(error)}`);
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function clearPreferredName() {
+    if (savingProfile || loading) return;
+    setSavingProfile(true);
+    try {
+      const profile = await request<Profile>("profile.set", normalizeProfile(null, languageDraft, toneDraft));
+      setPreferredName(""); setNameDraft("");
+      setLanguage(profile.language); setLanguageDraft(profile.language);
+      setTone(profile.tone); setToneDraft(profile.tone);
+      setNotice("Your name preference was cleared.");
+    } catch (error) {
+      setNotice(`Could not clear your name preference. ${String(error)}`);
+    } finally { setSavingProfile(false); }
+  }
+
+  async function nextPage() {
+    if (next === null || loading) return;
+    const old = after;
+    if (await load(page, next)) setPrevious((value) => pageForward(value, old));
+  }
+  async function previousPage() {
+    const cursor = previous.at(-1);
+    if (cursor !== undefined && !loading && await load(page, cursor)) setPrevious(pageBackward);
+  }
+
+  return <div className="app" data-theme={theme}>
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark">♡</div><div><strong>loveme</strong><small>your favorite dependency</small></div></div>
+      <div className="sidebar-label">YOUR SPACE</div>
+      <nav aria-label="Main navigation">
+        {([ ["chat", "Chat", "◌"], ["tasks", "Tasks", "✓"], ["memory", "Memory", "✳"], ["settings", "Settings", "⚙"] ] as const).map(([key, label, icon], index) =>
+          <button className={page === key ? "nav active" : "nav"} key={key} onClick={() => navigate(key)} aria-current={page === key ? "page" : undefined}><span className="nav-icon">{icon}</span>{label}<kbd>⌃ {index + 1}</kbd></button>)}
+      </nav>
+      <div className="sidebar-bottom"><button className="theme-button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "☼  Light appearance" : "☾  Dark appearance"}</button><p><span className={connected ? "dot on" : "dot"} />{connected ? "Daemon connected" : "Daemon unavailable"}</p><p className="provider-status"><span className={provider?.id === "mock" ? "dot mock" : provider ? "dot on" : "dot"} />{provider ? provider.id === "mock" ? "Mock mode" : `${provider.name} connected` : "Provider unavailable"}</p></div>
+    </aside>
+    <main className="main">
+      <header className="top"><div><p className="eyebrow">YOUR LITTLE CORNER</p><h1>{page === "chat" ? "A moment together." : page === "tasks" ? "A little more organised." : page === "memory" ? "Things worth remembering." : "Your companion, your way."}</h1><p className="subtitle">{page === "chat" ? "A little company for whatever you’re working on." : page === "tasks" ? "Keep track of what you want to do." : page === "memory" ? "A space for the things you choose to share." : "A few little details to make this feel like yours."}</p></div><button className="refresh" onClick={() => void load(page, after)} disabled={busy || loading} aria-label="Refresh current view">↻</button></header>
+      {notice && <div className="notice" role="status">{notice}</div>}
+      <section className={`panel panel-${page}`} aria-label={page}>
+        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span>}</div>
+        {page === "chat" && provider?.notice && <p className="consent-note" role="status">{provider.notice}</p>}
+        <div className="content">
+          {page === "chat" && (messages.length ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : "loveme"}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
+          {page === "tasks" && (tasks.length ? tasks.map((task) => <div className="row" key={task.id}><button className="check" aria-label={`Complete ${task.title}`} disabled={busy || task.status === "completed"} onClick={() => void action("tasks.complete", task.id)}>{task.status === "completed" ? "✓" : ""}</button><span className={task.status === "completed" ? "done" : ""}>{task.title}</span><small>{task.status}</small></div>) : <div className="empty"><span>✓</span><h2>A little breathing room.</h2><p>Your tasks will appear here.</p></div>)}
+          {page === "memory" && (memories.length ? memories.map((memory) => <div className="row memory-row" key={memory.id}><div><small>{memory.category}</small><p>{memory.content}</p></div><button className="text-button" disabled={busy || loading} onClick={() => { setEditing(memory); setInput(memory.content); }}>Edit</button><button className="text-button" disabled={busy || loading} onClick={() => void action("memory.delete", memory.id)}>Delete</button></div>) : <div className="empty"><span>✳</span><h2>Room to remember.</h2><p>Only save what you choose to share.</p></div>)}
+          {page === "settings" && <div className="settings-layout">
+            <section className="settings-card profile-card" aria-labelledby="profile-title">
+              <div className="settings-card-heading"><span className="settings-icon">✦</span><div><h2 id="profile-title">A name that feels right</h2><p>Choose what Loveme calls you in conversation.</p></div></div>
+              <form className="profile-form" onSubmit={saveProfile}>
+                <label htmlFor="preferred-name">What should Loveme call you?</label>
+                <input id="preferred-name" value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} maxLength={80} placeholder="Your name or nickname" autoComplete="nickname" />
+                <p className="field-hint">{preferredName ? `Loveme will call you ${preferredName}.` : "Leave it blank and Loveme will not assume a name."}</p>
+                <div className="preference-fields">
+                  <div className="preference-field"><label htmlFor="reply-language">Reply language</label><select id="reply-language" value={languageDraft} onChange={(event) => setLanguageDraft(event.target.value as Language)}><option value="auto">Automatic</option><option value="en">English</option><option value="es">Spanish</option></select></div>
+                  <div className="preference-field"><label htmlFor="reply-tone">Conversation tone</label><select id="reply-tone" value={toneDraft} onChange={(event) => setToneDraft(event.target.value as Tone)}><option value="warm">Warm</option><option value="playful">Playful</option><option value="direct">Direct</option></select></div>
+                </div>
+                <div className="profile-actions"><button className="send" disabled={savingProfile || loading || (nameDraft.trim() === preferredName && languageDraft === language && toneDraft === tone)}>{savingProfile ? "Saving…" : "Save preferences"}</button><button className="clear-button" type="button" disabled={savingProfile || loading || (!nameDraft && !preferredName)} onClick={() => void clearPreferredName()}>Clear name</button></div>
+              </form>
+            </section>
+            <section className="settings-card provider-card" aria-labelledby="provider-title">
+              <div className="settings-card-heading"><span className="settings-icon">◉</span><div><h2 id="provider-title">Your AI connection</h2><p>Loveme uses the provider selected by the daemon.</p></div></div>
+              <div className={`provider-detail provider-detail-${provider?.id ?? "none"}`}><span className={`provider-orb ${provider?.id === "mock" ? "is-mock" : provider ? "is-online" : ""}`} /><div><strong>{provider ? provider.id === "mock" ? "Mock provider" : provider.name : "Not connected"}</strong><small>{provider ? provider.id === "mock" ? "Replies are simulated; connect a model for real chat." : "Cloud model · your messages are sent to this provider." : "Start the Loveme service to connect."}</small></div><span className="provider-badge">{provider?.id === "mock" ? "DEMO" : provider ? "ONLINE" : "OFFLINE"}</span></div>
+              {provider?.notice && <p className="provider-privacy">{provider.notice}</p>}
+            </section>
+          </div>}
+        </div>
+        {page !== "settings" && <div className="pagination"><button disabled={!previous.length || busy || loading} onClick={() => void previousPage()}>← Previous</button><span>{next !== null ? "More available" : "Latest on this page"}</span><button disabled={next === null || busy || loading} onClick={() => void nextPage()}>Next →</button></div>}
+        {page !== "settings" && <form className="composer" onSubmit={submit}><label className="sr-only" htmlFor="message">{page === "chat" ? "Message" : page === "tasks" ? "New task" : editing ? "Edit memory" : "New memory"}</label><input id="message" value={input} onChange={(event) => setInput(event.target.value)} maxLength={page === "tasks" ? 1024 : 32768} placeholder={page === "chat" ? "Write a message…" : page === "tasks" ? "Add a task…" : editing ? "Edit a memory…" : "Add a memory…"} /><button className="send" disabled={busy || loading || !input.trim()}>{page === "chat" ? "Send ↑" : editing ? "Save" : "Add +"}</button></form>}
+        {page === "memory" && <p className="consent-note">{editing ? <button type="button" className="text-button" onClick={() => { setEditing(null); setInput(""); }}>Cancel editing</button> : "Saving a memory requires your confirmation."}</p>}
+      </section>
+      <footer>Made with care, stored on your device <span>♡</span></footer>
+    </main>
+  </div>;
+}
+
+createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);

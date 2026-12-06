@@ -1,2 +1,57 @@
 # loveme
 ♡ Your favorite dependency. A lightweight, open-source AI companion with voice, memory, personality, and system awareness. Built with Rust and love.
+
+## Status
+
+Early development. The daemon and terminal client support local mock chat, tasks, reminders, and explicit memories. The OpenRouter and OVHcloud integrations are experimental and have not been verified with live requests.
+
+## Development
+
+Install stable Rust, then run `cargo test --workspace`. See [CONTRIBUTING.md](CONTRIBUTING.md) for checks.
+
+## Run the desktop app
+
+On Linux with Rust, pnpm, and the Tauri GTK/WebKit development libraries installed, start both the daemon and desktop UI with one command:
+
+```bash
+./scripts/dev-desktop.sh
+```
+
+The script defaults to the anonymous OVHcloud provider, so chat messages and recent conversation history are sent to OVHcloud without an API key. Set `LOVEME_PROVIDER=mock` before running it to preview the UI without a network model. Press Ctrl+C to close the app and stop the daemon started by the script.
+
+## OpenRouter chat
+
+The default provider is a local mock. To use the experimental `openrouter/free` provider, build first, then start the daemon from the repository root in an interactive Bash terminal:
+
+```bash
+cargo build -p lovemed -p loveme
+(
+  read -rs -p "OpenRouter API key: " OPENROUTER_API_KEY
+  printf '\n'
+  export OPENROUTER_API_KEY
+  LOVEME_PROVIDER=openrouter ./target/debug/lovemed
+)
+```
+
+The key is read without echo, passed to the daemon through the process environment, and held in memory. The subshell ends after the daemon stops. In another terminal from the same user session, run `./target/debug/loveme` to open the TUI. Stop the daemon with Ctrl+C in its terminal.
+
+When OpenRouter is enabled, each chat request sends the current message and recent history from that conversation to OpenRouter, including earlier mock messages. The TUI shows the active provider before sending. Local tasks and memories remain in SQLite.
+
+The provider requests `openrouter/free`, checks the model catalog for zero pricing, and sets zero price limits. Live behavior, rate limits, and the provider's routing and pricing guarantees have not been verified for this build. The TUI displays streamed responses and can request cancellation with Ctrl+K. A real provider request has not been tested.
+
+## OVHcloud chat
+
+To try the anonymous OVHcloud adapter, build and start the daemon from the repository root:
+
+```bash
+cargo build -p lovemed -p loveme
+LOVEME_PROVIDER=ovh ./target/debug/lovemed
+```
+
+In another terminal in the same user session, run `./target/debug/loveme` to open the TUI. Stop the daemon with Ctrl+C in its terminal. This adapter uses `Qwen3.5-397B-A17B` and sends no API key.
+
+Each chat request sends the current message and recent conversation history to OVHcloud, including earlier mock messages. The TUI displays the provider and transmission notice before sending. OVHcloud documents an anonymous limit of two requests per minute per IP and model, shared with other applications. This integration, service availability and costs have not been verified with a live request. [OVHcloud AI Endpoints documentation](https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started)
+
+## License
+
+MIT. See [LICENSE](LICENSE).

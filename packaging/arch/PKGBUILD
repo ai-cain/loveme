@@ -1,0 +1,34 @@
+# Local build recipe. Supply the source archive as described in packaging/README.md.
+pkgname=loveme
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Terminal companion and user daemon'
+arch=('x86_64')
+license=('MIT')
+makedepends=('rust' 'gcc' 'pkgconf')
+depends=('gcc-libs' 'glibc')
+optdepends=('libnotify: desktop reminder notifications')
+# The Rust linker cannot read the GCC LTO objects in bundled SQLite.
+options=('!lto')
+source=("${pkgname}-${pkgver}.tar.gz")
+# Local, unpublished source archive. Replace with a verified checksum for releases.
+sha256sums=('SKIP')
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  cargo build --release --locked -p loveme -p lovemed
+}
+
+check() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  cargo test --locked --workspace
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  local target_dir=${CARGO_TARGET_DIR:-target}
+  install -Dm755 "$target_dir/release/loveme" "${pkgdir}/usr/bin/loveme"
+  install -Dm755 "$target_dir/release/lovemed" "${pkgdir}/usr/bin/lovemed"
+  install -Dm644 packaging/systemd/lovemed.service "${pkgdir}/usr/lib/systemd/user/lovemed.service"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
