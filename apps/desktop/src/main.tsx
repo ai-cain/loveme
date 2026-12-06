@@ -27,6 +27,8 @@ function App() {
   const [input, setInput] = useState("");
   const [live, setLive] = useState<{ user: string; assistant: string } | null>(null);
   const streamId = useRef("");
+  const scroller = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
   const conversation = useRef(localStorage.getItem("loveme.conversation") || "default");
   const [awareness, setAwareness] = useState(false);
   const [notice, setNotice] = useState("");
@@ -92,6 +94,10 @@ function App() {
       if (sequence === generation.current) setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (page === "chat" && stickToBottom.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [messages, live, page]);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -170,6 +176,7 @@ function App() {
       let result: { updated?: boolean } = {};
       if (view === "chat") {
         streamId.current = id;
+        stickToBottom.current = true;
         setLive({ user: text, assistant: "" });
         setInput("");
         await invoke("daemon_chat_stream", { id, text, conversationId: conversation.current, expectedProvider: provider?.id ?? "" });
@@ -258,6 +265,7 @@ function App() {
     conversation.current = `chat-${crypto.randomUUID()}`;
     localStorage.setItem("loveme.conversation", conversation.current);
     pending.current.chat.clear();
+    stickToBottom.current = true;
     setLive(null); setMessages([]); setInput(""); setPrevious([]); setNext(null); setAfter(0);
     setNotice("New chat started. Your earlier messages are still saved.");
     if (page !== "chat") navigate("chat");
@@ -300,7 +308,7 @@ function App() {
       <section className={`panel panel-${page}`} aria-label={page}>
         <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>+ New chat</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span></div>}</div>
         {page === "chat" && provider?.notice && <p className="consent-note" role="status">{provider.notice}</p>}
-        <div className="content">
+        <div className="content" ref={scroller} onScroll={(event) => { const el = event.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
           {page === "chat" && (messages.length || live ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : "loveme"}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
           {page === "chat" && live && <>
             <article className="message user"><div className="avatar">Y</div><div><span className="sender">You</span><p>{live.user}</p></div></article>
