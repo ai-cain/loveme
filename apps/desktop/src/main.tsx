@@ -165,8 +165,8 @@ function App() {
       } else if (view === "chat" && definitiveChatFailure(error) !== null) {
         pending.current.chat.delete(text);
         if (view === currentPage.current) {
-          setNotice(`${provider?.name ?? "The provider"} could not answer: ${definitiveChatFailure(error)}. Your message is still in the input; you can try again.`);
           await load(view, cursor);
+          setNotice(`${provider?.name ?? "The provider"} could not answer: ${definitiveChatFailure(error)}. Your message is still in the input; you can try again.`);
         }
       } else if (view === currentPage.current) setNotice(`Result unknown. ${editingMemory ? "Refresh to check." : "Retry the same text to use the same request."} ${String(error)}`);
     } finally { submitting.current = false; setBusy(false); }
