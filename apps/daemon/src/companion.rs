@@ -64,7 +64,10 @@ pub const MODES: [Mode; 4] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub companion_name: String,
-    pub gender: String,
+    /// The companion's own gender, which shapes how she speaks about herself.
+    pub companion_gender: String,
+    /// The user's gender, which shapes how she addresses the user.
+    pub user_gender: String,
     pub mode: String,
     pub setup_done: bool,
     /// Model chosen per provider id. Absent means the provider's own default.
@@ -75,7 +78,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             companion_name: DEFAULT_NAME.into(),
-            gender: "neutral".into(),
+            companion_gender: "neutral".into(),
+            user_gender: "neutral".into(),
             mode: "companion".into(),
             setup_done: false,
             models: BTreeMap::new(),
@@ -104,10 +108,14 @@ pub fn valid_model(model: &str) -> bool {
 impl Settings {
     pub fn load(directory: &Path) -> Self {
         let mut settings = Self::default();
-        if let Some(Value::Object(stored)) = fs::read_to_string(directory.join(FILE))
+        if let Some(Value::Object(mut stored)) = fs::read_to_string(directory.join(FILE))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
         {
+            // Files written before the two genders were split used a single key.
+            if let Some(old) = stored.remove("gender") {
+                stored.entry("companion_gender").or_insert(old);
+            }
             // Invalid stored fields are ignored so a hand-edited file cannot break chat.
             let _ = settings.apply(&Value::Object(stored));
         }
@@ -130,7 +138,8 @@ impl Settings {
     pub fn to_json(&self) -> Value {
         json!({
             "companion_name": self.companion_name,
-            "gender": self.gender,
+            "companion_gender": self.companion_gender,
+            "user_gender": self.user_gender,
             "mode": self.mode,
             "setup_done": self.setup_done,
             "models": self.models,
@@ -158,9 +167,13 @@ impl Settings {
                     let name = value.as_str().filter(|name| valid_name(name));
                     next.companion_name = name.ok_or("Invalid companion name")?.trim().to_owned();
                 }
-                "gender" => {
+                "companion_gender" => {
                     let gender = value.as_str().filter(|gender| GENDERS.contains(gender));
-                    next.gender = gender.ok_or("Unknown gender")?.to_owned();
+                    next.companion_gender = gender.ok_or("Unknown gender")?.to_owned();
+                }
+                "user_gender" => {
+                    let gender = value.as_str().filter(|gender| GENDERS.contains(gender));
+                    next.user_gender = gender.ok_or("Unknown gender")?.to_owned();
                 }
                 "mode" => {
                     let mode = value
@@ -196,17 +209,18 @@ impl Settings {
 
 /// The instruction block that gives the model its identity and mode.
 pub fn persona_prompt(settings: &Settings) -> String {
-    let gender = match settings.gender.as_str() {
-        "feminine" => {
-            "You are a woman; use feminine grammatical forms in languages that have them."
-        }
-        "masculine" => {
-            "You are a man; use masculine grammatical forms in languages that have them."
-        }
-        _ => "You have no gender; use neutral wording where the language allows it.",
+    let own = match settings.companion_gender.as_str() {
+        "feminine" => "You are a woman; use feminine grammatical forms about yourself in languages that have them.",
+        "masculine" => "You are a man; use masculine grammatical forms about yourself in languages that have them.",
+        _ => "You have no gender; use neutral wording about yourself where the language allows it.",
+    };
+    let theirs = match settings.user_gender.as_str() {
+        "feminine" => "The user is a woman; address her with feminine grammatical forms in languages that have them.",
+        "masculine" => "The user is a man; address him with masculine grammatical forms in languages that have them.",
+        _ => "Address the user with neutral wording where the language allows it.",
     };
     format!(
-        "You are {}, the user's desktop AI companion. {gender} {}",
+        "You are {}, the user's desktop AI companion. {own} {theirs} {}",
         settings.companion_name,
         settings.mode().prompt
     )
@@ -318,7 +332,7 @@ mod tests {
         assert!(!defaults.setup_done);
         let mut settings = defaults;
         settings
-            .apply(&json!({"companion_name": " Luna ", "gender": "feminine", "mode": "intense", "setup_done": true}))
+            .apply(&json!({"companion_name": " Luna ", "companion_gender": "feminine", "user_gender": "masculine", "mode": "intense", "setup_done": true}))
             .unwrap();
         settings.save(&directory).unwrap();
         let reloaded = Settings::load(&directory);
@@ -333,7 +347,8 @@ mod tests {
         let mut settings = Settings::default();
         let before = settings.clone();
         for patch in [
-            json!({"companion_name": "ok", "gender": "robot"}),
+            json!({"companion_name": "ok", "companion_gender": "robot"}),
+            json!({"user_gender": "robot"}),
             json!({"mode": "evil"}),
             json!({"companion_name": "  "}),
             json!({"companion_name": "line\nbreak"}),
@@ -369,13 +384,29 @@ mod tests {
     }
 
     #[test]
+    fn the_old_single_gender_key_becomes_the_companion_gender() {
+        let directory = scratch("legacy");
+        fs::write(
+            directory.join(FILE),
+            r#"{"gender":"feminine","companion_name":"Ana","setup_done":true}"#,
+        )
+        .unwrap();
+        let settings = Settings::load(&directory);
+        assert_eq!(settings.companion_gender, "feminine");
+        assert_eq!(settings.user_gender, "neutral");
+        assert_eq!(settings.companion_name, "Ana");
+        assert!(settings.setup_done);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn corrupt_files_fall_back_to_defaults() {
         let directory = scratch("corrupt");
         fs::write(directory.join(FILE), "{ not json").unwrap();
         assert_eq!(Settings::load(&directory), Settings::default());
         fs::write(
             directory.join(FILE),
-            r#"{"gender":"robot","companion_name":"Ana"}"#,
+            r#"{"companion_gender":"robot","companion_name":"Ana"}"#,
         )
         .unwrap();
         assert_eq!(Settings::load(&directory), Settings::default());
@@ -386,11 +417,12 @@ mod tests {
     fn persona_uses_name_gender_and_mode() {
         let mut settings = Settings::default();
         settings
-            .apply(&json!({"companion_name": "Luna", "gender": "feminine", "mode": "intense"}))
+            .apply(&json!({"companion_name": "Luna", "companion_gender": "feminine", "user_gender": "masculine", "mode": "intense"}))
             .unwrap();
         let prompt = persona_prompt(&settings);
         assert!(prompt.starts_with("You are Luna"));
-        assert!(prompt.contains("feminine grammatical forms"));
+        assert!(prompt.contains("You are a woman"));
+        assert!(prompt.contains("The user is a man"));
         assert!(prompt.contains("Never guilt-trip"));
         settings.apply(&json!({"mode": "chat"})).unwrap();
         assert!(persona_prompt(&settings).contains("never start topics"));
@@ -413,13 +445,13 @@ mod tests {
         let got = request("settings.get", Value::Null).result.unwrap();
         assert_eq!(got["settings"]["companion_name"], "Loveme");
         assert_eq!(got["options"]["modes"].as_array().unwrap().len(), 4);
-        let set = request("settings.set", json!({"gender": "masculine"}));
-        assert_eq!(set.result.unwrap()["settings"]["gender"], "masculine");
-        assert!(request("settings.set", json!({"gender": "x"}))
+        let set = request("settings.set", json!({"user_gender": "masculine"}));
+        assert_eq!(set.result.unwrap()["settings"]["user_gender"], "masculine");
+        assert!(request("settings.set", json!({"user_gender": "x"}))
             .error
             .is_some());
         assert_eq!(
-            request("settings.get", Value::Null).result.unwrap()["settings"]["gender"],
+            request("settings.get", Value::Null).result.unwrap()["settings"]["user_gender"],
             "masculine"
         );
         fs::remove_dir_all(directory).unwrap();

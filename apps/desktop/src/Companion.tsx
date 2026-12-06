@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 
 export type Settings = {
   companion_name: string;
-  gender: string;
+  companion_gender: string;
+  user_gender: string;
   mode: string;
   setup_done: boolean;
   models: Record<string, string>;
@@ -18,7 +19,7 @@ type Request = <T>(method: string, params: object) => Promise<T>;
 
 const GENDER_LABELS: Record<string, string> = { feminine: "Feminine", masculine: "Masculine", neutral: "Neutral" };
 
-type Draft = { name: string; gender: string; mode: string };
+type Draft = { name: string; companionGender: string; userGender: string; mode: string };
 
 function CompanionFields({ draft, options, onChange }: { draft: Draft; options: SettingsOptions; onChange: (draft: Draft) => void }) {
   return (
@@ -28,10 +29,19 @@ function CompanionFields({ draft, options, onChange }: { draft: Draft; options: 
         <input id="companion-name" value={draft.name} maxLength={40} onChange={(event) => onChange({ ...draft, name: event.target.value })} />
       </div>
       <fieldset className="choice-group">
-        <legend>Gender</legend>
+        <legend>Her gender (how she speaks about herself)</legend>
         {options.genders.map((gender) => (
-          <label key={gender} className={`choice ${draft.gender === gender ? "is-selected" : ""}`}>
-            <input type="radio" name="gender" value={gender} checked={draft.gender === gender} onChange={() => onChange({ ...draft, gender })} />
+          <label key={gender} className={`choice ${draft.companionGender === gender ? "is-selected" : ""}`}>
+            <input type="radio" name="companion-gender" value={gender} checked={draft.companionGender === gender} onChange={() => onChange({ ...draft, companionGender: gender })} />
+            {GENDER_LABELS[gender] ?? gender}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="choice-group">
+        <legend>Your gender (how she addresses you)</legend>
+        {options.genders.map((gender) => (
+          <label key={gender} className={`choice ${draft.userGender === gender ? "is-selected" : ""}`}>
+            <input type="radio" name="user-gender" value={gender} checked={draft.userGender === gender} onChange={() => onChange({ ...draft, userGender: gender })} />
             {GENDER_LABELS[gender] ?? gender}
           </label>
         ))}
@@ -53,7 +63,7 @@ function CompanionFields({ draft, options, onChange }: { draft: Draft; options: 
 /** First-run screen: nothing else is reachable until both names are set. */
 export function Onboarding({ request, onDone }: { request: Request; onDone: (settings: Settings) => void }) {
   const [reply, setReply] = useState<SettingsReply | null>(null);
-  const [draft, setDraft] = useState<Draft>({ name: "Loveme", gender: "neutral", mode: "companion" });
+  const [draft, setDraft] = useState<Draft>({ name: "Loveme", companionGender: "neutral", userGender: "neutral", mode: "companion" });
   const [yourName, setYourName] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -61,7 +71,7 @@ export function Onboarding({ request, onDone }: { request: Request; onDone: (set
   useEffect(() => {
     void request<SettingsReply>("settings.get", {}).then((value) => {
       setReply(value);
-      setDraft({ name: value.settings.companion_name, gender: value.settings.gender, mode: value.settings.mode });
+      setDraft({ name: value.settings.companion_name, companionGender: value.settings.companion_gender, userGender: value.settings.user_gender, mode: value.settings.mode });
     }).catch((failure) => setError(String(failure)));
   }, [request]);
 
@@ -74,7 +84,7 @@ export function Onboarding({ request, onDone }: { request: Request; onDone: (set
       const profile = await request<{ language: string; tone: string }>("profile.get", {});
       await request("profile.set", { preferred_name: yourName.trim(), language: profile.language, tone: profile.tone });
       const saved = await request<{ settings: Settings }>("settings.set", {
-        companion_name: draft.name.trim(), gender: draft.gender, mode: draft.mode, setup_done: true,
+        companion_name: draft.name.trim(), companion_gender: draft.companionGender, user_gender: draft.userGender, mode: draft.mode, setup_done: true,
       });
       onDone(saved.settings);
     } catch (failure) {
@@ -108,13 +118,13 @@ export function Onboarding({ request, onDone }: { request: Request; onDone: (set
 
 /** Settings card for her name, gender and mode. */
 export function CompanionSettings({ request, reply, onSaved }: { request: Request; reply: SettingsReply; onSaved: (settings: Settings) => void }) {
-  const [draft, setDraft] = useState<Draft>({ name: reply.settings.companion_name, gender: reply.settings.gender, mode: reply.settings.mode });
+  const [draft, setDraft] = useState<Draft>({ name: reply.settings.companion_name, companionGender: reply.settings.companion_gender, userGender: reply.settings.user_gender, mode: reply.settings.mode });
   const [message, setMessage] = useState("");
-  const changed = draft.name.trim() !== reply.settings.companion_name || draft.gender !== reply.settings.gender || draft.mode !== reply.settings.mode;
+  const changed = draft.name.trim() !== reply.settings.companion_name || draft.companionGender !== reply.settings.companion_gender || draft.userGender !== reply.settings.user_gender || draft.mode !== reply.settings.mode;
 
   async function save() {
     try {
-      const saved = await request<{ settings: Settings }>("settings.set", { companion_name: draft.name.trim(), gender: draft.gender, mode: draft.mode });
+      const saved = await request<{ settings: Settings }>("settings.set", { companion_name: draft.name.trim(), companion_gender: draft.companionGender, user_gender: draft.userGender, mode: draft.mode });
       onSaved(saved.settings);
       setMessage("Saved.");
     } catch (failure) {
