@@ -25,6 +25,8 @@ async fn daemon_request(
         "profile.set",
         "system.awareness",
         "system.awareness.set",
+        "provider.list",
+        "provider.set",
     ];
     if !METHODS.contains(&method.as_str()) || id.is_empty() || id.len() > 256 {
         return Err("Invalid request".into());

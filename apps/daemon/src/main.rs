@@ -25,8 +25,11 @@ const CLOUD_PRIVACY_NOTICE: &str = "OpenRouter is enabled. Each chat request sen
 const CLAUDE_PRIVACY_NOTICE: &str = "Claude CLI is enabled. Each chat request runs your locally signed-in `claude` in text-only mode (no tools) and sends the current message, recent messages from the same conversation, and profile preferences to Anthropic under your own Claude account.";
 const OVH_PRIVACY_NOTICE: &str = "OVHcloud is enabled. Each chat request sends the current message, recent messages from the same conversation, and profile preferences to OVHcloud, including messages previously written with the mock provider. Anonymous usage is rate-limited per IP and model.";
 
+mod providers;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProviderChoice {
+    Auto,
     OpenRouter,
     Ovh,
     Claude,
@@ -39,7 +42,7 @@ fn provider_choice(setting: Result<String, std::env::VarError>) -> io::Result<Pr
         Ok(name) if name == "ovh" => Ok(ProviderChoice::Ovh),
         Ok(name) if name == "claude" => Ok(ProviderChoice::Claude),
         Ok(name) if name == "mock" => Ok(ProviderChoice::Mock),
-        Err(std::env::VarError::NotPresent) => Ok(ProviderChoice::Ovh),
+        Err(std::env::VarError::NotPresent) => Ok(ProviderChoice::Auto),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "LOVEME_PROVIDER must be mock, openrouter, ovh, or claude",
@@ -105,9 +108,10 @@ async fn serve(
     storage: Arc<Mutex<rusqlite::Connection>>,
     mut stopping: watch::Receiver<bool>,
     reminders_changed: Arc<Notify>,
-    cloud: Option<Arc<CloudState>>,
+    cloud: impl Into<providers::ProviderHandle>,
     monitor: Arc<Mutex<loveme_system::ResourceMonitor>>,
 ) -> io::Result<()> {
+    let handle: providers::ProviderHandle = cloud.into();
     // SAFETY: geteuid has no preconditions.
     if stream.peer_cred()?.uid() != unsafe { libc::geteuid() } {
         return Err(io::Error::new(
@@ -138,12 +142,28 @@ async fn serve(
                 "message too large or incomplete",
             ));
         }
+        let (cloud, selected) = handle.current();
         let request: Result<Request, _> = serde_json::from_slice(&line);
         let (response, stopping) = match request {
             Ok(request) => {
                 let shutdown_requested = request.method == "daemon.shutdown";
                 let reminder_created = request.method == "reminders.create";
-                let response = if let Some(cloud) =
+                let response = if providers::METHODS.contains(&request.method.as_str()) {
+                    let handle = handle.clone();
+                    tokio::task::spawn_blocking(move || providers::respond(request, &handle))
+                        .await
+                        .map_err(io::Error::other)?
+                } else if selected == "none" && request.method.starts_with("chat.") {
+                    loveme_protocol::Response {
+                        v: loveme_protocol::VERSION,
+                        id: request.id,
+                        result: None,
+                        error: Some(loveme_protocol::Error {
+                            code: "PROVIDER_UNAVAILABLE".into(),
+                            message: "Choose a chat connection first".into(),
+                        }),
+                    }
+                } else if let Some(cloud) =
                     cloud.as_ref().filter(|_| request.method == "chat.stream")
                 {
                     let id = request.id.clone();
@@ -250,12 +270,7 @@ async fn serve(
                             .as_mut()
                             .and_then(|value| value.as_object_mut())
                         {
-                            result.insert(
-                                "provider".into(),
-                                serde_json::json!(cloud
-                                    .as_ref()
-                                    .map_or("mock", |cloud| cloud.provider.name())),
-                            );
+                            result.insert("provider".into(), serde_json::json!(selected));
                         }
                     }
                     if hello_requested {
@@ -266,6 +281,7 @@ async fn serve(
                             .and_then(|value| value.as_array_mut())
                         {
                             capabilities.extend(system::METHODS.map(serde_json::Value::from));
+                            capabilities.extend(providers::METHODS.map(serde_json::Value::from));
                             if cloud.is_some() {
                                 capabilities.push(serde_json::json!("chat.stream"));
                                 capabilities.push(serde_json::json!("chat.cancel"));
@@ -1430,51 +1446,23 @@ fn main() -> io::Result<()> {
 }
 
 async fn run(api_key: Result<String, std::env::VarError>) -> io::Result<()> {
-    let cloud = match provider_choice(std::env::var("LOVEME_PROVIDER"))? {
-        ProviderChoice::OpenRouter => {
-            let key = api_key.map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "OPENROUTER_API_KEY is required for OpenRouter",
-                )
-            })?;
-            let provider = OpenRouter::new(key).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Invalid OpenRouter configuration",
-                )
-            })?;
-            eprintln!("{CLOUD_PRIVACY_NOTICE}");
-            Some(Arc::new(CloudState {
-                provider: CloudProvider::OpenRouter(provider),
-                active: Mutex::new(HashMap::new()),
-                cancellations: Mutex::new(HashMap::new()),
-            }))
-        }
-        ProviderChoice::Ovh => {
-            let provider = Ovh::new().map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Invalid OVHcloud configuration",
-                )
-            })?;
-            eprintln!("{OVH_PRIVACY_NOTICE}");
-            Some(Arc::new(CloudState {
-                provider: CloudProvider::Ovh(provider),
-                active: Mutex::new(HashMap::new()),
-                cancellations: Mutex::new(HashMap::new()),
-            }))
-        }
-        ProviderChoice::Claude => {
-            eprintln!("{CLAUDE_PRIVACY_NOTICE}");
-            Some(Arc::new(CloudState {
-                provider: CloudProvider::Claude(ClaudeCli::new()),
-                active: Mutex::new(HashMap::new()),
-                cancellations: Mutex::new(HashMap::new()),
-            }))
-        }
-        ProviderChoice::Mock => None,
+    let key = api_key.ok();
+    let explicit = match provider_choice(std::env::var("LOVEME_PROVIDER"))? {
+        ProviderChoice::Auto => None,
+        ProviderChoice::OpenRouter => Some("openrouter"),
+        ProviderChoice::Ovh => Some("ovh"),
+        ProviderChoice::Claude => Some("claude"),
+        ProviderChoice::Mock => Some("mock"),
     };
+    let selection = match explicit {
+        Some(id) => providers::build(id, key.as_deref())
+            .map_err(|(_, message)| io::Error::new(io::ErrorKind::InvalidInput, message))?,
+        None => providers::auto_select(),
+    };
+    if let Some(notice) = providers::privacy_notice(selection.name) {
+        eprintln!("{notice}");
+    }
+    let cloud = providers::ProviderHandle::new(selection, key);
     let directory = loveme_protocol::runtime_directory()?;
     match fs::create_dir(&directory) {
         Ok(()) => fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?,
@@ -1561,16 +1549,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn provider_configuration_defaults_to_anonymous_and_respects_explicit_mock() {
+    fn provider_configuration_auto_selects_by_default_and_respects_explicit_choices() {
         assert_eq!(
             provider_choice(Err(std::env::VarError::NotPresent)).unwrap(),
-            ProviderChoice::Ovh
+            ProviderChoice::Auto
         );
         assert_eq!(
             provider_choice(Ok("mock".into())).unwrap(),
             ProviderChoice::Mock
         );
+        assert_eq!(
+            provider_choice(Ok("claude".into())).unwrap(),
+            ProviderChoice::Claude
+        );
         assert!(provider_choice(Ok("unknown".into())).is_err());
+    }
+
+    #[tokio::test]
+    async fn chat_is_refused_until_a_connection_is_chosen() {
+        let directory =
+            std::env::temp_dir().join(format!("loveme-none-test-{}", std::process::id()));
+        let storage = Arc::new(Mutex::new(loveme_storage::open(&directory).unwrap()));
+        let (shutdown, _shutdown_rx) = mpsc::channel(1);
+        let (_stop, stopping) = watch::channel(false);
+        let (server, mut client) = UnixStream::pair().unwrap();
+        let handle = providers::ProviderHandle::new(providers::Selection::none(), None);
+        let handler = tokio::spawn(serve(
+            server,
+            shutdown,
+            storage,
+            stopping,
+            Arc::new(Notify::new()),
+            handle.clone(),
+            Arc::new(Mutex::new(system::new_monitor().unwrap())),
+        ));
+        client
+            .write_all(b"{\"v\":1,\"id\":\"a\",\"method\":\"status.get\",\"params\":{}}\n{\"v\":1,\"id\":\"b\",\"method\":\"chat.send\",\"params\":{\"conversation_id\":\"c\",\"text\":\"hi\",\"expected_provider\":\"none\"}}\n{\"v\":1,\"id\":\"c\",\"method\":\"provider.set\",\"params\":{\"provider\":\"mock\"}}\n{\"v\":1,\"id\":\"d\",\"method\":\"status.get\",\"params\":{}}\n")
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(client);
+        let mut lines = Vec::new();
+        for _ in 0..4 {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            lines.push(serde_json::from_str::<serde_json::Value>(&line).unwrap());
+        }
+        assert_eq!(lines[0]["result"]["provider"], "none");
+        assert_eq!(lines[1]["error"]["code"], "PROVIDER_UNAVAILABLE");
+        assert_eq!(lines[2]["result"]["active"], "mock");
+        assert_eq!(lines[3]["result"]["provider"], "mock");
+        drop(reader);
+        handler.abort();
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

@@ -15,7 +15,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 cd "$repo_root"
-export LOVEME_PROVIDER="${LOVEME_PROVIDER:-ovh}"
 cargo build -p lovemed
 ./target/debug/lovemed &
 daemon_pid=$!

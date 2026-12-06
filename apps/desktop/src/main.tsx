@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { ProviderPicker } from "./ProviderPicker";
 import "./style.css";
 import { isCurrent, pageBackward, pageForward, requestId, definitiveChatFailure, providerInfo, normalizeProfile } from "./logic.mjs";
 
@@ -31,6 +32,8 @@ function App() {
   const stickToBottom = useRef(true);
   const conversation = useRef(localStorage.getItem("loveme.conversation") || "default");
   const [awareness, setAwareness] = useState(false);
+  const [noProvider, setNoProvider] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [connected, setConnected] = useState(false);
   const [provider, setProvider] = useState<{ id: string; name: string; notice: string } | null>(null);
@@ -121,7 +124,9 @@ function App() {
   useEffect(() => {
     let active = true;
     void request<{ provider?: string }>("status.get", {}).then((status) => {
-      if (active) setProvider(providerInfo(status.provider));
+      if (!active) return;
+      setProvider(providerInfo(status.provider));
+      setNoProvider(status.provider === "none");
     }).catch(() => { if (active) setProvider(null); });
     return () => { active = false; };
   }, []);
@@ -260,6 +265,13 @@ function App() {
     } finally { setSavingProfile(false); }
   }
 
+  async function providerChanged(id: string) {
+    setProvider(providerInfo(id));
+    setNoProvider(false);
+    setPickerOpen(false);
+    setNotice(`Now chatting through ${providerInfo(id)?.name ?? id}.`);
+  }
+
   async function newChat() {
     if (busy || submitting.current) return;
     conversation.current = `chat-${crypto.randomUUID()}`;
@@ -306,10 +318,11 @@ function App() {
       <header className="top"><div><p className="eyebrow">YOUR LITTLE CORNER</p><h1>{page === "chat" ? "A moment together." : page === "tasks" ? "A little more organised." : page === "memory" ? "Things worth remembering." : "Your companion, your way."}</h1><p className="subtitle">{page === "chat" ? "A little company for whatever you’re working on." : page === "tasks" ? "Keep track of what you want to do." : page === "memory" ? "A space for the things you choose to share." : "A few little details to make this feel like yours."}</p></div><button className="refresh" onClick={() => void load(page, after)} disabled={busy || loading} aria-label="Refresh current view">↻</button></header>
       {notice && <div className="notice" role="status">{notice}</div>}
       <section className={`panel panel-${page}`} aria-label={page}>
-        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>+ New chat</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span></div>}</div>
+        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => setPickerOpen(true)}>Change provider</button><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>+ New chat</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span></div>}</div>
         {page === "chat" && provider?.notice && <p className="consent-note" role="status">{provider.notice}</p>}
         <div className="content" ref={scroller} onScroll={(event) => { const el = event.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
-          {page === "chat" && (messages.length || live ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : "loveme"}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
+          {page === "chat" && (noProvider || pickerOpen) && <ProviderPicker request={request} required={noProvider} onChanged={(id) => void providerChanged(id)} onClose={() => setPickerOpen(false)} />}
+          {page === "chat" && !noProvider && !pickerOpen && (messages.length || live ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : "loveme"}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
           {page === "chat" && live && <>
             <article className="message user"><div className="avatar">Y</div><div><span className="sender">You</span><p>{live.user}</p></div></article>
             <article className="message assistant"><div className="avatar">♡</div><div><span className="sender">loveme</span>{live.assistant ? <p>{live.assistant}</p> : <p className="thinking" aria-label="loveme is thinking"><span /><span /><span /></p>}</div></article>
@@ -339,11 +352,12 @@ function App() {
               <div className="settings-card-heading"><span className="settings-icon">◉</span><div><h2 id="provider-title">Your AI connection</h2><p>Loveme uses the provider selected by the daemon.</p></div></div>
               <div className={`provider-detail provider-detail-${provider?.id ?? "none"}`}><span className={`provider-orb ${provider?.id === "mock" ? "is-mock" : provider ? "is-online" : ""}`} /><div><strong>{provider ? provider.id === "mock" ? "Mock provider" : provider.name : "Not connected"}</strong><small>{provider ? provider.id === "mock" ? "Replies are simulated; connect a model for real chat." : "Cloud model · your messages are sent to this provider." : "Start the Loveme service to connect."}</small></div><span className="provider-badge">{provider?.id === "mock" ? "DEMO" : provider ? "ONLINE" : "OFFLINE"}</span></div>
               {provider?.notice && <p className="provider-privacy">{provider.notice}</p>}
+              <div className="awareness-row"><button type="button" className="new-chat" onClick={() => { setPickerOpen(true); navigate("chat"); }}>Change provider</button></div>
             </section>
           </div>}
         </div>
         {page !== "settings" && <div className="pagination"><button disabled={!previous.length || busy || loading} onClick={() => void previousPage()}>← Previous</button><span>{next !== null ? "More available" : "Latest on this page"}</span><button disabled={next === null || busy || loading} onClick={() => void nextPage()}>Next →</button></div>}
-        {page !== "settings" && <form className="composer" onSubmit={submit}><label className="sr-only" htmlFor="message">{page === "chat" ? "Message" : page === "tasks" ? "New task" : editing ? "Edit memory" : "New memory"}</label><input id="message" value={input} onChange={(event) => setInput(event.target.value)} maxLength={page === "tasks" ? 1024 : 32768} placeholder={page === "chat" ? "Write a message…" : page === "tasks" ? "Add a task…" : editing ? "Edit a memory…" : "Add a memory…"} /><button className="send" disabled={busy || loading || !input.trim()}>{page === "chat" ? "Send ↑" : editing ? "Save" : "Add +"}</button></form>}
+        {page !== "settings" && !(page === "chat" && (noProvider || pickerOpen)) && <form className="composer" onSubmit={submit}><label className="sr-only" htmlFor="message">{page === "chat" ? "Message" : page === "tasks" ? "New task" : editing ? "Edit memory" : "New memory"}</label><input id="message" value={input} onChange={(event) => setInput(event.target.value)} maxLength={page === "tasks" ? 1024 : 32768} placeholder={page === "chat" ? "Write a message…" : page === "tasks" ? "Add a task…" : editing ? "Edit a memory…" : "Add a memory…"} /><button className="send" disabled={busy || loading || !input.trim()}>{page === "chat" ? "Send ↑" : editing ? "Save" : "Add +"}</button></form>}
         {page === "memory" && <p className="consent-note">{editing ? <button type="button" className="text-button" onClick={() => { setEditing(null); setInput(""); }}>Cancel editing</button> : "Saving a memory requires your confirmation."}</p>}
       </section>
       <footer>Made with care, stored on your device <span>♡</span></footer>

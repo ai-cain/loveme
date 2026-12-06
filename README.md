@@ -17,7 +17,7 @@ On Linux with Rust, pnpm, and the Tauri GTK/WebKit development libraries install
 ./scripts/dev-desktop.sh
 ```
 
-The script defaults to the anonymous OVHcloud provider, so chat messages and recent conversation history are sent to OVHcloud without an API key. Set `LOVEME_PROVIDER=mock` before running it to preview the UI without a network model. Press Ctrl+C to close the app and stop the daemon started by the script.
+On start the daemon checks which connections work and uses your signed-in `claude` CLI if there is one; otherwise the app asks you to connect a provider before you can chat. Use **Change provider** in the chat header or Settings to switch at any time (Claude CLI, OVHcloud, OpenRouter when `OPENROUTER_API_KEY` was set at start, or Mock). Codex CLI is detected but chat through it is not available yet. Set `LOVEME_PROVIDER` (`claude`, `ovh`, `openrouter` or `mock`) before running to force one. Press Ctrl+C to close the app and stop the daemon started by the script.
 
 ## OpenRouter chat
 
