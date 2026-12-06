@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import "./style.css";
 import { isCurrent, pageBackward, pageForward, requestId, definitiveChatFailure, providerInfo, normalizeProfile } from "./logic.mjs";
 
@@ -24,6 +25,8 @@ function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [input, setInput] = useState("");
+  const [live, setLive] = useState<{ user: string; assistant: string } | null>(null);
+  const streamId = useRef("");
   const [notice, setNotice] = useState("");
   const [connected, setConnected] = useState(false);
   const [provider, setProvider] = useState<{ id: string; name: string; notice: string } | null>(null);
@@ -89,6 +92,16 @@ function App() {
   }, []);
 
   useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    listen<{ id: string; text: string }>("chat-delta", (event) => {
+      if (event.payload.id !== streamId.current) return;
+      setLive((current) => current && { ...current, assistant: current.assistant + event.payload.text });
+    }).then((unlisten) => { if (cancelled) unlisten(); else stop = unlisten; });
+    return () => { cancelled = true; stop?.(); };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     void request<{ provider?: string }>("status.get", {}).then((status) => {
       if (active) setProvider(providerInfo(status.provider));
@@ -143,7 +156,15 @@ function App() {
     const id = (!editingMemory ? requestId(pending.current[view], text, () => crypto.randomUUID()) : crypto.randomUUID()) as `${string}-${string}-${string}-${string}-${string}`;
     const params = view === "chat" ? { conversation_id: "default", text, expected_provider: provider?.id } : view === "tasks" ? { title: text } : editingMemory ? { id: editingMemory.id, category: editingMemory.category, content: text } : { category: "preference", content: text, consent: true };
     try {
-      const result = await request<{ updated?: boolean }>(method, params, id);
+      let result: { updated?: boolean } = {};
+      if (view === "chat") {
+        streamId.current = id;
+        setLive({ user: text, assistant: "" });
+        setInput("");
+        await invoke("daemon_chat_stream", { id, text, expectedProvider: provider?.id ?? "" });
+      } else {
+        result = await request<{ updated?: boolean }>(method, params, id);
+      }
       if (editingMemory && result.updated !== true) throw new Error("Memory no longer exists. Refresh the list.");
       if (!editingMemory) pending.current[view].delete(text);
       if (view === currentPage.current) { setInput(""); setEditing(null); await load(view, cursor); }
@@ -169,7 +190,7 @@ function App() {
           setNotice(`${provider?.name ?? "The provider"} could not answer: ${definitiveChatFailure(error)}. Your message is still in the input; you can try again.`);
         }
       } else if (view === currentPage.current) setNotice(`Result unknown. ${editingMemory ? "Refresh to check." : "Retry the same text to use the same request."} ${String(error)}`);
-    } finally { submitting.current = false; setBusy(false); }
+    } finally { setLive(null); streamId.current = ""; submitting.current = false; setBusy(false); }
   }
 
   async function action(method: string, id: string) {
@@ -248,7 +269,11 @@ function App() {
         <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span>}</div>
         {page === "chat" && provider?.notice && <p className="consent-note" role="status">{provider.notice}</p>}
         <div className="content">
-          {page === "chat" && (messages.length ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : "loveme"}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
+          {page === "chat" && (messages.length || live ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : "loveme"}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
+          {page === "chat" && live && <>
+            <article className="message user"><div className="avatar">Y</div><div><span className="sender">You</span><p>{live.user}</p></div></article>
+            <article className="message assistant"><div className="avatar">♡</div><div><span className="sender">loveme</span>{live.assistant ? <p>{live.assistant}</p> : <p className="thinking" aria-label="loveme is thinking"><span /><span /><span /></p>}</div></article>
+          </>}
           {page === "tasks" && (tasks.length ? tasks.map((task) => <div className="row" key={task.id}><button className="check" aria-label={`Complete ${task.title}`} disabled={busy || task.status === "completed"} onClick={() => void action("tasks.complete", task.id)}>{task.status === "completed" ? "✓" : ""}</button><span className={task.status === "completed" ? "done" : ""}>{task.title}</span><small>{task.status}</small></div>) : <div className="empty"><span>✓</span><h2>A little breathing room.</h2><p>Your tasks will appear here.</p></div>)}
           {page === "memory" && (memories.length ? memories.map((memory) => <div className="row memory-row" key={memory.id}><div><small>{memory.category}</small><p>{memory.content}</p></div><button className="text-button" disabled={busy || loading} onClick={() => { setEditing(memory); setInput(memory.content); }}>Edit</button><button className="text-button" disabled={busy || loading} onClick={() => void action("memory.delete", memory.id)}>Delete</button></div>) : <div className="empty"><span>✳</span><h2>Room to remember.</h2><p>Only save what you choose to share.</p></div>)}
           {page === "settings" && <div className="settings-layout">
