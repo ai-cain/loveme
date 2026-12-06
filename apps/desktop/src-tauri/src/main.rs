@@ -23,6 +23,8 @@ async fn daemon_request(
         "memory.delete",
         "profile.get",
         "profile.set",
+        "system.awareness",
+        "system.awareness.set",
     ];
     if !METHODS.contains(&method.as_str()) || id.is_empty() || id.len() > 256 {
         return Err("Invalid request".into());
@@ -81,9 +83,11 @@ async fn daemon_chat_stream(
     app: tauri::AppHandle,
     id: String,
     text: String,
+    conversation_id: String,
     expected_provider: String,
 ) -> Result<(), String> {
-    if id.is_empty() || id.len() > 256 {
+    if id.is_empty() || id.len() > 256 || conversation_id.is_empty() || conversation_id.len() > 256
+    {
         return Err("Invalid request".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -103,7 +107,7 @@ async fn daemon_chat_stream(
             id: id.clone(),
             method: "chat.stream".into(),
             params: serde_json::json!({
-                "conversation_id": "default",
+                "conversation_id": conversation_id,
                 "text": text,
                 "expected_provider": expected_provider,
             }),
@@ -134,10 +138,8 @@ async fn daemon_chat_stream(
             match value["event"].as_str() {
                 Some("chat.delta") => {
                     if let Some(delta) = value["data"]["text"].as_str() {
-                        let _ = app.emit(
-                            "chat-delta",
-                            serde_json::json!({ "id": id, "text": delta }),
-                        );
+                        let _ =
+                            app.emit("chat-delta", serde_json::json!({ "id": id, "text": delta }));
                     }
                 }
                 Some(_) => {}

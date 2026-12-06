@@ -858,9 +858,13 @@ fn cloud_context(
         "direct" => "Use a concise, direct tone.",
         _ => "Use a warm, natural tone.",
     };
-    let system = format!(
+    let mut system = format!(
         "You are loveme, the user's desktop AI companion. {name_instruction} {language_instruction} {tone_instruction}"
     );
+    if let Some(awareness) = system::awareness_context() {
+        system.push(' ');
+        system.push_str(&awareness);
+    }
     let mut messages = vec![CloudMessage {
         role: "system".into(),
         content: system,

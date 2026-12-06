@@ -1,5 +1,7 @@
 //! Opt-in aggregate resource sampling and local event throttling.
 
+pub mod apps;
+
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;

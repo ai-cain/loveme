@@ -27,6 +27,8 @@ function App() {
   const [input, setInput] = useState("");
   const [live, setLive] = useState<{ user: string; assistant: string } | null>(null);
   const streamId = useRef("");
+  const conversation = useRef(localStorage.getItem("loveme.conversation") || "default");
+  const [awareness, setAwareness] = useState(false);
   const [notice, setNotice] = useState("");
   const [connected, setConnected] = useState(false);
   const [provider, setProvider] = useState<{ id: string; name: string; notice: string } | null>(null);
@@ -73,7 +75,7 @@ function App() {
         return true;
       }
       const method = view === "chat" ? "chat.history" : view === "tasks" ? "tasks.list" : "memory.list";
-      const params = view === "chat" ? { conversation_id: "default", after: cursor } : view === "tasks" ? { limit: 50, after: cursor } : { after: cursor };
+      const params = view === "chat" ? { conversation_id: conversation.current, after: cursor } : view === "tasks" ? { limit: 50, after: cursor } : { after: cursor };
       const data = await request<PageResult<{ messages?: Message[]; tasks?: Task[]; memories?: Memory[] }>>(method, params);
       if (!isCurrent(sequence, generation.current, view, currentPage.current)) return false;
       if (view === "chat") setMessages(data.messages ?? []);
@@ -99,6 +101,15 @@ function App() {
       setLive((current) => current && { ...current, assistant: current.assistant + event.payload.text });
     }).then((unlisten) => { if (cancelled) unlisten(); else stop = unlisten; });
     return () => { cancelled = true; stop?.(); };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const remembered = localStorage.getItem("loveme.awareness") === "1";
+    void request<{ enabled?: boolean }>("system.awareness.set", { enabled: remembered })
+      .then((result) => { if (active) setAwareness(result.enabled === true); })
+      .catch(() => { if (active) setAwareness(false); });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -154,14 +165,14 @@ function App() {
     if (view === "memory" && !editingMemory && !window.confirm("Save this memory locally? You can delete it later.")) { submitting.current = false; setBusy(false); return; }
     const method = view === "chat" ? "chat.send" : view === "tasks" ? "tasks.create" : editingMemory ? "memory.update" : "memory.create";
     const id = (!editingMemory ? requestId(pending.current[view], text, () => crypto.randomUUID()) : crypto.randomUUID()) as `${string}-${string}-${string}-${string}-${string}`;
-    const params = view === "chat" ? { conversation_id: "default", text, expected_provider: provider?.id } : view === "tasks" ? { title: text } : editingMemory ? { id: editingMemory.id, category: editingMemory.category, content: text } : { category: "preference", content: text, consent: true };
+    const params = view === "chat" ? { conversation_id: conversation.current, text, expected_provider: provider?.id } : view === "tasks" ? { title: text } : editingMemory ? { id: editingMemory.id, category: editingMemory.category, content: text } : { category: "preference", content: text, consent: true };
     try {
       let result: { updated?: boolean } = {};
       if (view === "chat") {
         streamId.current = id;
         setLive({ user: text, assistant: "" });
         setInput("");
-        await invoke("daemon_chat_stream", { id, text, expectedProvider: provider?.id ?? "" });
+        await invoke("daemon_chat_stream", { id, text, conversationId: conversation.current, expectedProvider: provider?.id ?? "" });
       } else {
         result = await request<{ updated?: boolean }>(method, params, id);
       }
@@ -242,6 +253,27 @@ function App() {
     } finally { setSavingProfile(false); }
   }
 
+  async function newChat() {
+    if (busy || submitting.current) return;
+    conversation.current = `chat-${crypto.randomUUID()}`;
+    localStorage.setItem("loveme.conversation", conversation.current);
+    pending.current.chat.clear();
+    setLive(null); setMessages([]); setInput(""); setPrevious([]); setNext(null); setAfter(0);
+    setNotice("New chat started. Your earlier messages are still saved.");
+    if (page !== "chat") navigate("chat");
+  }
+
+  async function toggleAwareness() {
+    const enabled = !awareness;
+    try {
+      await request("system.awareness.set", { enabled });
+      localStorage.setItem("loveme.awareness", enabled ? "1" : "0");
+      setAwareness(enabled);
+    } catch (error) {
+      setNotice(`Could not change desktop awareness. ${String(error)}`);
+    }
+  }
+
   async function nextPage() {
     if (next === null || loading) return;
     const old = after;
@@ -266,7 +298,7 @@ function App() {
       <header className="top"><div><p className="eyebrow">YOUR LITTLE CORNER</p><h1>{page === "chat" ? "A moment together." : page === "tasks" ? "A little more organised." : page === "memory" ? "Things worth remembering." : "Your companion, your way."}</h1><p className="subtitle">{page === "chat" ? "A little company for whatever you’re working on." : page === "tasks" ? "Keep track of what you want to do." : page === "memory" ? "A space for the things you choose to share." : "A few little details to make this feel like yours."}</p></div><button className="refresh" onClick={() => void load(page, after)} disabled={busy || loading} aria-label="Refresh current view">↻</button></header>
       {notice && <div className="notice" role="status">{notice}</div>}
       <section className={`panel panel-${page}`} aria-label={page}>
-        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span>}</div>
+        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>+ New chat</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span></div>}</div>
         {page === "chat" && provider?.notice && <p className="consent-note" role="status">{provider.notice}</p>}
         <div className="content">
           {page === "chat" && (messages.length || live ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : "loveme"}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
@@ -289,6 +321,11 @@ function App() {
                 </div>
                 <div className="profile-actions"><button className="send" disabled={savingProfile || loading || (nameDraft.trim() === preferredName && languageDraft === language && toneDraft === tone)}>{savingProfile ? "Saving…" : "Save preferences"}</button><button className="clear-button" type="button" disabled={savingProfile || loading || (!nameDraft && !preferredName)} onClick={() => void clearPreferredName()}>Clear name</button></div>
               </form>
+            </section>
+            <section className="settings-card awareness-card" aria-labelledby="awareness-title">
+              <div className="settings-card-heading"><span className="settings-icon">◐</span><div><h2 id="awareness-title">See what I'm doing</h2><p>Let Loveme know which app is focused and which apps are running, so it can answer "what am I doing?".</p></div></div>
+              <div className="awareness-row"><label className="switch"><input type="checkbox" role="switch" checked={awareness} onChange={() => void toggleAwareness()} /><span>{awareness ? "On" : "Off"}</span></label></div>
+              <p className="provider-privacy">When on, each chat message also sends the focused app name and the names and memory use of your largest running apps to {provider?.name ?? "your provider"}. Window titles, files and app contents are never read. You can turn it off at any time.</p>
             </section>
             <section className="settings-card provider-card" aria-labelledby="provider-title">
               <div className="settings-card-heading"><span className="settings-icon">◉</span><div><h2 id="provider-title">Your AI connection</h2><p>Loveme uses the provider selected by the daemon.</p></div></div>
