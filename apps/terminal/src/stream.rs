@@ -161,7 +161,7 @@ mod tests {
     use super::*;
     #[test]
     fn binds_each_chat_request_to_the_displayed_provider() {
-        for provider in ["mock", "openrouter", "ovh"] {
+        for provider in ["mock", "openrouter", "ovh", "claude"] {
             assert_eq!(
                 chat_params("hello", provider),
                 json!({"conversation_id":"default", "text":"hello", "expected_provider":provider})

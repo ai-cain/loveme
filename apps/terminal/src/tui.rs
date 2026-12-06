@@ -72,6 +72,7 @@ enum Provider {
     Mock,
     OpenRouter,
     Ovh,
+    Claude,
 }
 
 impl Provider {
@@ -80,6 +81,7 @@ impl Provider {
             Self::Mock => "mock",
             Self::OpenRouter => "openrouter",
             Self::Ovh => "ovh",
+            Self::Claude => "claude",
             Self::Unknown => "unknown",
         }
     }
@@ -89,6 +91,7 @@ impl Provider {
             Some("mock") => Self::Mock,
             Some("openrouter") => Self::OpenRouter,
             Some("ovh") => Self::Ovh,
+            Some("claude") => Self::Claude,
             _ => Self::Unknown,
         }
     }
@@ -197,7 +200,10 @@ impl Chat {
                 return;
             }
         };
-        let cloud = matches!(self.provider, Provider::OpenRouter | Provider::Ovh);
+        let cloud = matches!(
+            self.provider,
+            Provider::OpenRouter | Provider::Ovh | Provider::Claude
+        );
         let events = super::stream::start(
             id.clone(),
             text.clone(),
@@ -474,6 +480,7 @@ fn render(frame: &mut Frame, chat: &Chat, color: bool) {
             "OpenRouter · message and recent conversation history are sent to OpenRouter, including earlier mock messages"
         }
         Provider::Ovh => "OVHcloud · message and recent history are sent to OVHcloud, including mock messages; service and cost unverified",
+        Provider::Claude => "Claude CLI · message and recent history go to Anthropic through your signed-in claude, text-only",
         Provider::Unknown => "Provider unknown · refresh before sending",
     };
     let title = Paragraph::new(vec![
@@ -496,6 +503,7 @@ fn render(frame: &mut Frame, chat: &Chat, color: bool) {
             Provider::Mock => "Mock provider",
             Provider::OpenRouter => "OpenRouter",
             Provider::Ovh => "OVHcloud",
+            Provider::Claude => "Claude CLI",
         };
         let avatar = Paragraph::new(vec![
             Line::from(""),
@@ -608,6 +616,7 @@ mod tests {
         assert!(Provider::from_status(&json!({"provider":"openrouter"})) == Provider::OpenRouter);
         assert!(Provider::from_status(&json!({"provider":"mock"})) == Provider::Mock);
         assert!(Provider::from_status(&json!({"provider":"ovh"})) == Provider::Ovh);
+        assert!(Provider::from_status(&json!({"provider":"claude"})) == Provider::Claude);
         assert!(Provider::from_status(&json!({})) == Provider::Unknown);
         let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
         let chat = Chat {

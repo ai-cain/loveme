@@ -1,4 +1,5 @@
 use loveme_protocol::{Request, MAX_MESSAGE_BYTES};
+use loveme_providers::claude::ClaudeCli;
 use loveme_providers::openrouter::{
     CancellationToken, CloudMessage, OpenRouter, OpenRouterError, MAX_CONTEXT_BYTES,
     MAX_CONTEXT_MESSAGES,
@@ -21,12 +22,14 @@ use tokio::task::JoinSet;
 mod system;
 
 const CLOUD_PRIVACY_NOTICE: &str = "OpenRouter is enabled. Each chat request sends the current message, recent messages from the same conversation, and profile preferences to OpenRouter, including messages previously written with the mock provider.";
+const CLAUDE_PRIVACY_NOTICE: &str = "Claude CLI is enabled. Each chat request runs your locally signed-in `claude` in text-only mode (no tools) and sends the current message, recent messages from the same conversation, and profile preferences to Anthropic under your own Claude account.";
 const OVH_PRIVACY_NOTICE: &str = "OVHcloud is enabled. Each chat request sends the current message, recent messages from the same conversation, and profile preferences to OVHcloud, including messages previously written with the mock provider. Anonymous usage is rate-limited per IP and model.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProviderChoice {
     OpenRouter,
     Ovh,
+    Claude,
     Mock,
 }
 
@@ -34,11 +37,12 @@ fn provider_choice(setting: Result<String, std::env::VarError>) -> io::Result<Pr
     match setting {
         Ok(name) if name == "openrouter" => Ok(ProviderChoice::OpenRouter),
         Ok(name) if name == "ovh" => Ok(ProviderChoice::Ovh),
+        Ok(name) if name == "claude" => Ok(ProviderChoice::Claude),
         Ok(name) if name == "mock" => Ok(ProviderChoice::Mock),
         Err(std::env::VarError::NotPresent) => Ok(ProviderChoice::Ovh),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "LOVEME_PROVIDER must be mock, openrouter, or ovh",
+            "LOVEME_PROVIDER must be mock, openrouter, ovh, or claude",
         )),
     }
 }
@@ -46,6 +50,7 @@ fn provider_choice(setting: Result<String, std::env::VarError>) -> io::Result<Pr
 enum CloudProvider {
     OpenRouter(OpenRouter),
     Ovh(Ovh),
+    Claude(ClaudeCli),
     #[cfg(test)]
     Fake,
     #[cfg(test)]
@@ -59,6 +64,7 @@ impl CloudProvider {
         match self {
             Self::OpenRouter(_) => "openrouter",
             Self::Ovh(_) => "ovh",
+            Self::Claude(_) => "claude",
             #[cfg(test)]
             Self::Fake | Self::FakeFailure | Self::FakeWaiting => "mock",
         }
@@ -68,6 +74,7 @@ impl CloudProvider {
         match self {
             Self::OpenRouter(_) => "openrouter/free",
             Self::Ovh(_) => "Qwen3.5-397B-A17B",
+            Self::Claude(_) => "claude-cli",
             #[cfg(test)]
             Self::Fake | Self::FakeFailure | Self::FakeWaiting => "test",
         }
@@ -1136,11 +1143,12 @@ async fn chat_cloud_with_events(
             _ = cancel.cancelled() => Err(OpenRouterError::Cancelled),
             _ = async { match &events { Some(sender) => sender.closed().await, None => std::future::pending().await } } => { cancel.cancel(); Err(OpenRouterError::Cancelled) },
             output = async { match &cloud.provider {
-            CloudProvider::OpenRouter(_) | CloudProvider::Ovh(_) => {
+            CloudProvider::OpenRouter(_) | CloudProvider::Ovh(_) | CloudProvider::Claude(_) => {
                 async {
                     let mut stream = match &cloud.provider {
                         CloudProvider::OpenRouter(provider) => provider.chat_messages(context.as_deref().unwrap_or_default(), cancel.clone()).await?,
                         CloudProvider::Ovh(provider) => provider.chat_messages(context.as_deref().unwrap_or_default(), cancel.clone()).await?,
+                        CloudProvider::Claude(provider) => provider.chat_messages(context.as_deref().unwrap_or_default(), cancel.clone()).await?,
                         #[cfg(test)]
                         _ => unreachable!(),
                     };
@@ -1449,6 +1457,14 @@ async fn run(api_key: Result<String, std::env::VarError>) -> io::Result<()> {
             eprintln!("{OVH_PRIVACY_NOTICE}");
             Some(Arc::new(CloudState {
                 provider: CloudProvider::Ovh(provider),
+                active: Mutex::new(HashMap::new()),
+                cancellations: Mutex::new(HashMap::new()),
+            }))
+        }
+        ProviderChoice::Claude => {
+            eprintln!("{CLAUDE_PRIVACY_NOTICE}");
+            Some(Arc::new(CloudState {
+                provider: CloudProvider::Claude(ClaudeCli::new()),
                 active: Mutex::new(HashMap::new()),
                 cancellations: Mutex::new(HashMap::new()),
             }))

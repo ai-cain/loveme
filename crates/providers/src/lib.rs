@@ -94,5 +94,6 @@ impl Iterator for MockStream {
     }
 }
 
+pub mod claude;
 pub mod openrouter;
 pub mod ovh;

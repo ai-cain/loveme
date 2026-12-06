@@ -35,6 +35,7 @@ export function providerInfo(provider) {
     case 'mock': return { id: provider, name: 'Mock', notice: '' };
     case 'openrouter': return { id: provider, name: 'OpenRouter', notice: 'Chat sends your message, recent messages, and profile preferences to OpenRouter.' };
     case 'ovh': return { id: provider, name: 'OVHcloud', notice: 'Chat sends your message, recent messages, and profile preferences to OVHcloud. Anonymous usage is rate-limited per IP and model.' };
+    case 'claude': return { id: provider, name: 'Claude CLI', notice: 'Chat sends your message, recent messages, and profile preferences to Anthropic through your signed-in claude CLI, in text-only mode.' };
     default: return null;
   }
 }

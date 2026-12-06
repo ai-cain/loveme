@@ -8,6 +8,7 @@ test('provider status identifies remote data transfer and fails closed on unknow
   assert.match(providerInfo('ovh').notice, /recent messages, and profile preferences.*OVHcloud/);
   assert.equal(providerInfo('openrouter').id, 'openrouter');
   assert.equal(providerInfo('ovh').id, 'ovh');
+  assert.match(providerInfo('claude').notice, /Anthropic.*claude CLI.*text-only/);
   assert.equal(providerInfo('unexpected'), null);
   assert.equal(providerInfo(undefined), null);
 });

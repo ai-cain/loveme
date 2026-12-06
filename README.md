@@ -52,6 +52,16 @@ In another terminal in the same user session, run `./target/debug/loveme` to ope
 
 Each chat request sends the current message and recent conversation history to OVHcloud, including earlier mock messages. The TUI displays the provider and transmission notice before sending. OVHcloud documents an anonymous limit of two requests per minute per IP and model, shared with other applications. This integration, service availability and costs have not been verified with a live request. [OVHcloud AI Endpoints documentation](https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started)
 
+### Claude CLI (your own subscription)
+
+If you already use the `claude` CLI signed in to your own account, Loveme can chat through it without handling any credentials:
+
+```bash
+LOVEME_PROVIDER=claude ./target/debug/lovemed
+```
+
+Each chat request runs `claude -p` in text-only mode: all built-in tools, MCP servers, slash commands and user settings are disabled, so a chat turn cannot read or change files. The current message, recent conversation history and profile preferences are sent to Anthropic under your own account and count against your plan limits. Loveme never reads or stores Claude credentials; sign-in stays with the CLI. Review Anthropic's current terms for your plan before relying on this.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
