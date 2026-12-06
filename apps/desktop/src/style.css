@@ -207,3 +207,9 @@ footer span { color: var(--accent); }
 .model-row { display: flex; gap: 8px; align-items: center; }
 .model-row input { flex: 1; min-width: 0; }
 @media (max-width: 560px) { .choice-modes { grid-template-columns: 1fr; } }
+
+/* Companion and model fields inside settings cards need room between rows. */
+.settings-card > .preference-field, .settings-card > .choice-group, .settings-card > .awareness-row { margin-top: 16px; }
+.settings-card .model-setting { margin-top: 16px; }
+.settings-card .choice-group legend { margin-bottom: 9px; }
+.settings-card .awareness-row .new-chat:not(:disabled) { background: var(--accent-bg); }
