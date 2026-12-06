@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ProviderPicker } from "./ProviderPicker";
+import { CompanionSettings, ModelSetting, Onboarding, type Settings, type SettingsReply } from "./Companion";
 import "./style.css";
 import { isCurrent, pageBackward, pageForward, requestId, definitiveChatFailure, providerInfo, normalizeProfile } from "./logic.mjs";
 
@@ -34,8 +35,7 @@ function App() {
   const [awareness, setAwareness] = useState(false);
   const [noProvider, setNoProvider] = useState(false);
   const [model, setModel] = useState("");
-  const [models, setModels] = useState<string[]>([]);
-  const [modelChoice, setModelChoice] = useState("");
+  const [settingsReply, setSettingsReply] = useState<SettingsReply | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [connected, setConnected] = useState(false);
@@ -130,17 +130,19 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    void request<{ provider?: string; model?: string | null; models?: string[]; model_choice?: string | null }>("status.get", {}).then((status) => {
+    void request<SettingsReply>("settings.get", {}).then((reply) => {
+      if (active) setSettingsReply(reply);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void request<{ provider?: string; model?: string | null }>("status.get", {}).then((status) => {
       if (!active) return;
       setProvider(providerInfo(status.provider));
       setNoProvider(status.provider === "none");
       setModel(status.model ?? "");
-      setModels(status.models ?? []);
-      setModelChoice(status.model_choice ?? "");
-      const remembered = localStorage.getItem("loveme.claudeModel");
-      if (status.provider === "claude" && remembered && status.model_choice !== remembered) {
-        void request("provider.model.set", { model: remembered }).then(() => refreshModel()).catch(() => undefined);
-      }
     }).catch(() => { if (active) setProvider(null); });
     return () => { active = false; };
   }, []);
@@ -282,19 +284,16 @@ function App() {
 
   async function refreshModel() {
     try {
-      const status = await request<{ model?: string | null; models?: string[]; model_choice?: string | null }>("status.get", {});
+      const status = await request<{ model?: string | null }>("status.get", {});
       setModel(status.model ?? "");
-      setModels(status.models ?? []);
-      setModelChoice(status.model_choice ?? "");
     } catch { /* the model label is informational */ }
   }
 
-  async function chooseModel(value: string) {
+  async function chooseModel(value: string | null) {
     try {
-      await request("provider.model.set", { model: value === "" ? null : value });
-      if (value === "") localStorage.removeItem("loveme.claudeModel"); else localStorage.setItem("loveme.claudeModel", value);
+      await request("provider.model.set", { model: value });
       await refreshModel();
-      setNotice(value === "" ? "Using Claude's default model." : `Claude will answer with ${value}.`);
+      setNotice(value === null ? "Using the provider's default model." : `Now using ${value}. This choice is remembered.`);
     } catch (error) {
       setNotice(`Could not change the model. ${String(error)}`);
     }
@@ -341,9 +340,14 @@ function App() {
     if (cursor !== undefined && !loading && await load(page, cursor)) setPrevious(pageBackward);
   }
 
+  const companionName = settingsReply?.settings.companion_name ?? "Loveme";
+  if (settingsReply && !settingsReply.settings.setup_done) {
+    return <div className="app" data-theme={theme}><Onboarding request={request} onDone={(settings) => { setSettingsReply({ ...settingsReply, settings }); void load(page, 0); }} /></div>;
+  }
+
   return <div className="app" data-theme={theme}>
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">♡</div><div><strong>loveme</strong><small>your favorite dependency</small></div></div>
+      <div className="brand"><div className="brand-mark">♡</div><div><strong>{companionName}</strong><small>your favorite dependency</small></div></div>
       <div className="sidebar-label">YOUR SPACE</div>
       <nav aria-label="Main navigation">
         {([ ["chat", "Chat", "◌"], ["tasks", "Tasks", "✓"], ["memory", "Memory", "✳"], ["settings", "Settings", "⚙"] ] as const).map(([key, label, icon], index) =>
@@ -359,14 +363,15 @@ function App() {
         {page === "chat" && provider?.notice && <p className="consent-note" role="status">{provider.notice}</p>}
         <div className="content" ref={scroller} onScroll={(event) => { const el = event.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
           {page === "chat" && (noProvider || pickerOpen) && <ProviderPicker request={request} required={noProvider} onChanged={(id) => void providerChanged(id)} onClose={() => setPickerOpen(false)} />}
-          {page === "chat" && !noProvider && !pickerOpen && (messages.length || live ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : "loveme"}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
+          {page === "chat" && !noProvider && !pickerOpen && (messages.length || live ? messages.map((m, i) => <article className={`message ${m.role === "user" ? "user" : "assistant"}`} key={i}><div className="avatar">{m.role === "user" ? "Y" : "♡"}</div><div><span className="sender">{m.role === "user" ? "You" : companionName}</span><p>{m.content}</p></div></article>) : <div className="empty"><span>♡</span><h2>Say hello.</h2><p>Your conversation will appear here.</p></div>)}
           {page === "chat" && live && <>
             <article className="message user"><div className="avatar">Y</div><div><span className="sender">You</span><p>{live.user}</p></div></article>
-            <article className="message assistant"><div className="avatar">♡</div><div><span className="sender">loveme</span>{live.assistant ? <p>{live.assistant}</p> : <p className="thinking" aria-label="loveme is thinking"><span /><span /><span /></p>}</div></article>
+            <article className="message assistant"><div className="avatar">♡</div><div><span className="sender">{companionName}</span>{live.assistant ? <p>{live.assistant}</p> : <p className="thinking" aria-label={`${companionName} is thinking`}><span /><span /><span /></p>}</div></article>
           </>}
           {page === "tasks" && (tasks.length ? tasks.map((task) => <div className="row" key={task.id}><button className="check" aria-label={`Complete ${task.title}`} disabled={busy || task.status === "completed"} onClick={() => void action("tasks.complete", task.id)}>{task.status === "completed" ? "✓" : ""}</button><span className={task.status === "completed" ? "done" : ""}>{task.title}</span><small>{task.status}</small></div>) : <div className="empty"><span>✓</span><h2>A little breathing room.</h2><p>Your tasks will appear here.</p></div>)}
           {page === "memory" && (memories.length ? memories.map((memory) => <div className="row memory-row" key={memory.id}><div><small>{memory.category}</small><p>{memory.content}</p></div><button className="text-button" disabled={busy || loading} onClick={() => { setEditing(memory); setInput(memory.content); }}>Edit</button><button className="text-button" disabled={busy || loading} onClick={() => void action("memory.delete", memory.id)}>Delete</button></div>) : <div className="empty"><span>✳</span><h2>Room to remember.</h2><p>Only save what you choose to share.</p></div>)}
           {page === "settings" && <div className="settings-layout">
+            {settingsReply && <CompanionSettings request={request} reply={settingsReply} onSaved={(settings) => setSettingsReply({ ...settingsReply, settings })} />}
             <section className="settings-card profile-card" aria-labelledby="profile-title">
               <div className="settings-card-heading"><span className="settings-icon">✦</span><div><h2 id="profile-title">A name that feels right</h2><p>Choose what Loveme calls you in conversation.</p></div></div>
               <form className="profile-form" onSubmit={saveProfile}>
@@ -390,7 +395,7 @@ function App() {
               <div className={`provider-detail provider-detail-${provider?.id ?? "none"}`}><span className={`provider-orb ${provider?.id === "mock" ? "is-mock" : provider ? "is-online" : ""}`} /><div><strong>{provider ? provider.id === "mock" ? "Mock provider" : provider.name : "Not connected"}</strong><small>{provider ? provider.id === "mock" ? "Replies are simulated; connect a model for real chat." : "Cloud model · your messages are sent to this provider." : "Start the Loveme service to connect."}</small></div><span className="provider-badge">{provider?.id === "mock" ? "DEMO" : provider ? "ONLINE" : "OFFLINE"}</span></div>
               {provider?.notice && <p className="provider-privacy">{provider.notice}</p>}
               {provider && model && <p className="provider-privacy">Model: <strong>{model}</strong></p>}
-              {models.length > 0 && <div className="preference-field"><label htmlFor="claude-model">Claude model</label><select id="claude-model" value={modelChoice} onChange={(event) => void chooseModel(event.target.value)}><option value="">Default for your account</option>{models.map((alias) => <option key={alias} value={alias}>{alias.charAt(0).toUpperCase() + alias.slice(1)}</option>)}</select></div>}
+              {settingsReply && provider && ["claude", "ovh"].includes(provider.id) && <ModelSetting providerName={provider.name} current={model} suggestions={settingsReply.options.model_suggestions[provider.id] ?? []} onSave={chooseModel} />}
               <div className="awareness-row"><button type="button" className="new-chat" onClick={() => { setPickerOpen(true); navigate("chat"); }}>Change provider</button></div>
             </section>
           </div>}

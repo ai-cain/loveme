@@ -52,6 +52,12 @@ In another terminal in the same user session, run `./target/debug/loveme` to ope
 
 Each chat request sends the current message and recent conversation history to OVHcloud, including earlier mock messages. The TUI displays the provider and transmission notice before sending. OVHcloud documents an anonymous limit of two requests per minute per IP and model, shared with other applications. This integration, service availability and costs have not been verified with a live request. [OVHcloud AI Endpoints documentation](https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started)
 
+### Settings
+
+On first launch the desktop app asks for your name and your companion's name (default "Loveme"), her gender and a mode. All of it can be changed later in **Settings**, together with the connection and the reply language. Companion settings and per-provider model choices are stored in `settings.json` in the data directory.
+
+Models are never limited to a built-in list: type any model id for the Claude CLI or OVHcloud and it is used exactly as written. Claude defaults to its smallest model (`haiku`) until you choose another. OpenRouter keeps a fixed free model because its adapter verifies free pricing.
+
 ### Claude CLI (your own subscription)
 
 If you already use the `claude` CLI signed in to your own account, Loveme can chat through it without handling any credentials:

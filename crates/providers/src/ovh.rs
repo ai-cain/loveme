@@ -10,16 +10,28 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 const ENDPOINT: &str = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions";
+/// Used when the user has not chosen another model.
 const MODEL: &str = "Qwen3.5-397B-A17B";
 
 pub struct Ovh {
     client: reqwest::Client,
     endpoint: String,
+    model: String,
 }
 
 impl Ovh {
     pub fn new() -> Result<Self, OpenRouterError> {
         Self::with_endpoint(ENDPOINT)
+    }
+
+    /// Use any model the endpoint serves instead of the built-in default.
+    pub fn with_model(mut self, model: &str) -> Self {
+        self.model = model.into();
+        self
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
     }
 
     fn with_endpoint(endpoint: &str) -> Result<Self, OpenRouterError> {
@@ -33,6 +45,7 @@ impl Ovh {
         Ok(Self {
             client,
             endpoint: endpoint.into(),
+            model: MODEL.into(),
         })
     }
 
@@ -61,7 +74,7 @@ impl Ovh {
             .iter()
             .map(|message| json!({"role": message.role, "content": message.content}))
             .collect();
-        let payload = json!({"model": MODEL, "stream": true, "messages": messages});
+        let payload = json!({"model": self.model, "stream": true, "messages": messages});
         let response = tokio::select! {
             _ = cancel.cancelled() => return Err(OpenRouterError::Cancelled),
             result = self.client.post(&self.endpoint).json(&payload).send() => {
@@ -128,6 +141,16 @@ mod tests {
             .unwrap();
         });
         (endpoint, handle)
+    }
+
+    #[test]
+    fn the_model_can_be_replaced_by_any_id() {
+        let provider = Ovh::new().unwrap();
+        assert_eq!(provider.model(), MODEL);
+        assert_eq!(
+            provider.with_model("Some-Other-Model-1").model(),
+            "Some-Other-Model-1"
+        );
     }
 
     #[tokio::test]

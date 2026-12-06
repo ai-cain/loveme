@@ -51,6 +51,7 @@ struct Chat {
     previous_pages: Vec<i64>,
     next_page: Option<i64>,
     provider: Provider,
+    model: String,
     avatar_enabled: bool,
     active: Option<ActiveChat>,
     cancel_result: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
@@ -100,8 +101,14 @@ impl Provider {
 impl Chat {
     fn refresh(&mut self) {
         match super::daemon_status() {
-            Ok(status) => self.provider = Provider::from_status(&status),
-            Err(_) => self.provider = Provider::Unknown,
+            Ok(status) => {
+                self.provider = Provider::from_status(&status);
+                self.model = status["model"].as_str().unwrap_or_default().to_owned();
+            }
+            Err(_) => {
+                self.provider = Provider::Unknown;
+                self.model.clear();
+            }
         }
         self.load_page(self.page_after);
     }
@@ -483,6 +490,11 @@ fn render(frame: &mut Frame, chat: &Chat, color: bool) {
         Provider::Claude => "Claude CLI · message and recent history go to Anthropic through your signed-in claude, text-only",
         Provider::Unknown => "Provider unknown · refresh before sending",
     };
+    let provider_notice = if chat.model.is_empty() {
+        provider_notice.to_owned()
+    } else {
+        format!("Model: {} · {provider_notice}", chat.model)
+    };
     let title = Paragraph::new(vec![
         Line::from(Span::styled(
             "loveme ♡",
@@ -609,6 +621,19 @@ mod tests {
         let mut narrow = Terminal::new(TestBackend::new(50, 24)).unwrap();
         narrow.draw(|frame| render(frame, &chat, false)).unwrap();
         assert!(!format!("{:?}", narrow.backend().buffer()).contains("Companion"));
+    }
+
+    #[test]
+    fn the_active_model_is_shown_next_to_the_provider() {
+        let mut terminal = Terminal::new(TestBackend::new(100, 16)).unwrap();
+        let chat = Chat {
+            provider: Provider::Claude,
+            model: "claude-haiku-5-5".into(),
+            ..Default::default()
+        };
+        terminal.draw(|frame| render(frame, &chat, false)).unwrap();
+        let display = format!("{:?}", terminal.backend().buffer());
+        assert!(display.contains("claude-haiku-5-5"));
     }
 
     #[test]

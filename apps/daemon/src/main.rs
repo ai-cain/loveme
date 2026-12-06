@@ -25,6 +25,7 @@ const CLOUD_PRIVACY_NOTICE: &str = "OpenRouter is enabled. Each chat request sen
 const CLAUDE_PRIVACY_NOTICE: &str = "Claude CLI is enabled. Each chat request runs your locally signed-in `claude` in text-only mode (no tools) and sends the current message, recent messages from the same conversation, and profile preferences to Anthropic under your own Claude account.";
 const OVH_PRIVACY_NOTICE: &str = "OVHcloud is enabled. Each chat request sends the current message, recent messages from the same conversation, and profile preferences to OVHcloud, including messages previously written with the mock provider. Anonymous usage is rate-limited per IP and model.";
 
+mod companion;
 mod providers;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +81,7 @@ impl CloudProvider {
                 cli.chosen_model()
                     .unwrap_or_else(|| "Claude default model".to_owned())
             }),
+            Self::Ovh(ovh) => ovh.model().to_owned(),
             other => other.model().to_owned(),
         }
     }
@@ -159,7 +161,13 @@ async fn serve(
             Ok(request) => {
                 let shutdown_requested = request.method == "daemon.shutdown";
                 let reminder_created = request.method == "reminders.create";
-                let response = if providers::METHODS.contains(&request.method.as_str()) {
+                let response = if companion::METHODS.contains(&request.method.as_str()) {
+                    tokio::task::spawn_blocking(move || {
+                        companion::respond_in_data_directory(request)
+                    })
+                    .await
+                    .map_err(io::Error::other)?
+                } else if providers::METHODS.contains(&request.method.as_str()) {
                     let handle = handle.clone();
                     tokio::task::spawn_blocking(move || providers::respond(request, &handle))
                         .await
@@ -288,16 +296,6 @@ async fn serve(
                                     .as_ref()
                                     .map(|cloud| cloud.provider.display_model())),
                             );
-                            if let Some(CloudProvider::Claude(cli)) =
-                                cloud.as_deref().map(|cloud| &cloud.provider)
-                            {
-                                result.insert(
-                                    "model_choice".into(),
-                                    serde_json::json!(cli.chosen_model()),
-                                );
-                                result
-                                    .insert("models".into(), serde_json::json!(ClaudeCli::MODELS));
-                            }
                         }
                     }
                     if hello_requested {
@@ -309,6 +307,7 @@ async fn serve(
                         {
                             capabilities.extend(system::METHODS.map(serde_json::Value::from));
                             capabilities.extend(providers::METHODS.map(serde_json::Value::from));
+                            capabilities.extend(companion::METHODS.map(serde_json::Value::from));
                             if cloud.is_some() {
                                 capabilities.push(serde_json::json!("chat.stream"));
                                 capabilities.push(serde_json::json!("chat.cancel"));
@@ -885,6 +884,7 @@ fn cloud_context(
     connection: &rusqlite::Connection,
     conversation: &str,
     current_request: &str,
+    settings: &companion::Settings,
 ) -> rusqlite::Result<Vec<CloudMessage>> {
     let profile = loveme_storage::get_profile(connection)?;
     let name_instruction = profile.preferred_name.as_deref().map_or_else(
@@ -902,7 +902,8 @@ fn cloud_context(
         _ => "Use a warm, natural tone.",
     };
     let mut system = format!(
-        "You are loveme, the user's desktop AI companion. {name_instruction} {language_instruction} {tone_instruction}"
+        "{} {name_instruction} {language_instruction} {tone_instruction}",
+        companion::persona_prompt(settings)
     );
     if let Some(awareness) = system::awareness_context() {
         system.push(' ');
@@ -1172,10 +1173,12 @@ async fn chat_cloud_with_events(
         let conversation = conversation.clone();
         let request_id = response.id.clone();
         tokio::task::spawn_blocking(move || {
-            storage
-                .lock()
-                .map_err(|_| ())
-                .and_then(|db| cloud_context(&db, &conversation, &request_id).map_err(|_| ()))
+            storage.lock().map_err(|_| ()).and_then(|db| {
+                let settings = loveme_storage::data_directory()
+                    .map(|directory| companion::Settings::load(&directory))
+                    .unwrap_or_default();
+                cloud_context(&db, &conversation, &request_id, &settings).map_err(|_| ())
+            })
         })
         .await
     };
@@ -1666,7 +1669,8 @@ mod tests {
         );
         assert_eq!(invalid.error.unwrap().code, "INVALID_ARGUMENT");
         let db = storage.lock().unwrap();
-        let context = cloud_context(&db, "one", "current").unwrap();
+        let context =
+            cloud_context(&db, "one", "current", &companion::Settings::default()).unwrap();
         assert_eq!(context[0].role, "system");
         assert!(context[0].content.contains("Luna"));
         assert!(context[0].content.contains("naturally and sparingly"));
@@ -1949,12 +1953,13 @@ mod tests {
             .unwrap();
         }
         reserve_cloud_chat(&mut db, "current", "one", "current question", "test").unwrap();
-        let context = cloud_context(&db, "one", "current").unwrap();
+        let context =
+            cloud_context(&db, "one", "current", &companion::Settings::default()).unwrap();
         assert_eq!(context.len(), MAX_CONTEXT_MESSAGES);
         assert_eq!(context.last().unwrap().content, "current question");
         assert!(context.iter().all(|item| item.content != "private other"));
         assert!(context.iter().map(|item| item.content.len()).sum::<usize>() <= MAX_CONTEXT_BYTES);
-        assert!(context[0].content.starts_with("You are loveme"));
+        assert!(context[0].content.starts_with("You are Loveme"));
         assert_eq!(context[1].content, "user-5");
         db.execute(
             "UPDATE turns SET status = 'failed' WHERE request_id = 'current'",
@@ -1977,7 +1982,8 @@ mod tests {
         )
         .unwrap();
         reserve_cloud_chat(&mut db, "large-current", "one", "latest", "test").unwrap();
-        let bounded = cloud_context(&db, "one", "large-current").unwrap();
+        let bounded =
+            cloud_context(&db, "one", "large-current", &companion::Settings::default()).unwrap();
         assert!(bounded.iter().map(|item| item.content.len()).sum::<usize>() <= MAX_CONTEXT_BYTES);
         assert_eq!(bounded.last().unwrap().content, "latest");
         assert!(bounded

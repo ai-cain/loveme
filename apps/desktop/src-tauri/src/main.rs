@@ -28,6 +28,8 @@ async fn daemon_request(
         "provider.list",
         "provider.set",
         "provider.model.set",
+        "settings.get",
+        "settings.set",
     ];
     if !METHODS.contains(&method.as_str()) || id.is_empty() || id.len() > 256 {
         return Err("Invalid request".into());

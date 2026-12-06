@@ -1,0 +1,427 @@
+//! Companion identity, mode and per-provider model choices.
+//!
+//! Persisted as a small JSON file in the data directory. Nothing here limits
+//! which model a provider may use: any well-formed model id is respected, and
+//! the suggestions below are only hints for the interface.
+
+use loveme_protocol::{Error, Request, Response, VERSION};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+
+pub const METHODS: [&str; 2] = ["settings.get", "settings.set"];
+const FILE: &str = "settings.json";
+const DEFAULT_NAME: &str = "Loveme";
+const MAX_NAME_CHARS: usize = 40;
+const MAX_MODEL_CHARS: usize = 100;
+
+pub const GENDERS: [&str; 3] = ["feminine", "masculine", "neutral"];
+
+/// A way of relating to the user: persona plus how often to speak first.
+pub struct Mode {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub prompt: &'static str,
+    /// Minutes between unprompted messages; `None` means only answers.
+    pub check_in_minutes: Option<u32>,
+}
+
+pub const MODES: [Mode; 4] = [
+    Mode {
+        id: "chat",
+        label: "Chat",
+        description: "Only answers when you write. Never starts a conversation.",
+        prompt: "Mode: answer only. Reply to what the user writes; never start topics or check in unprompted.",
+        check_in_minutes: None,
+    },
+    Mode {
+        id: "companion",
+        label: "Companion",
+        description: "Warm and caring, like a supportive partner. Checks in now and then.",
+        prompt: "Mode: caring companion. Be warm and affectionate like a supportive partner, and check in gently from time to time.",
+        check_in_minutes: Some(30),
+    },
+    Mode {
+        id: "intense",
+        label: "Intense",
+        description: "Very attentive and affectionate. Asks how it is going and cheers you on often.",
+        prompt: "Mode: intense. Be very affectionate and attentive, ask how things are going often and motivate the user constantly with playful, clingy energy. Never guilt-trip, manipulate, isolate or control the user, and back off when they need space.",
+        check_in_minutes: Some(10),
+    },
+    Mode {
+        id: "curious",
+        label: "Curious",
+        description: "Asks you what you are up to every so often and keeps you motivated.",
+        prompt: "Mode: curious coach. Every so often ask one short question about what the user is working on, and keep them motivated.",
+        check_in_minutes: Some(45),
+    },
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub companion_name: String,
+    pub gender: String,
+    pub mode: String,
+    pub setup_done: bool,
+    /// Model chosen per provider id. Absent means the provider's own default.
+    pub models: BTreeMap<String, String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            companion_name: DEFAULT_NAME.into(),
+            gender: "neutral".into(),
+            mode: "companion".into(),
+            setup_done: false,
+            models: BTreeMap::new(),
+        }
+    }
+}
+
+/// A display name: non-empty, bounded, no control characters.
+pub fn valid_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed.chars().count() <= MAX_NAME_CHARS
+        && !trimmed.chars().any(char::is_control)
+}
+
+/// A model id is passed to a provider or CLI, so it must not look like a flag.
+pub fn valid_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= MAX_MODEL_CHARS
+        && !model.starts_with('-')
+        && model.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-' | '[' | ']')
+        })
+}
+
+impl Settings {
+    pub fn load(directory: &Path) -> Self {
+        let mut settings = Self::default();
+        if let Some(Value::Object(stored)) = fs::read_to_string(directory.join(FILE))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+        {
+            // Invalid stored fields are ignored so a hand-edited file cannot break chat.
+            let _ = settings.apply(&Value::Object(stored));
+        }
+        settings
+    }
+
+    pub fn save(&self, directory: &Path) -> io::Result<()> {
+        let temporary = directory.join(format!("{FILE}.tmp"));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.write_all(self.to_json().to_string().as_bytes())?;
+        file.sync_all()?;
+        fs::rename(temporary, directory.join(FILE))
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "companion_name": self.companion_name,
+            "gender": self.gender,
+            "mode": self.mode,
+            "setup_done": self.setup_done,
+            "models": self.models,
+        })
+    }
+
+    pub fn model_for(&self, provider: &str) -> Option<&str> {
+        self.models.get(provider).map(String::as_str)
+    }
+
+    pub fn mode(&self) -> &'static Mode {
+        MODES
+            .iter()
+            .find(|mode| mode.id == self.mode)
+            .unwrap_or(&MODES[1])
+    }
+
+    /// Validates the whole patch first, so a bad field changes nothing.
+    pub fn apply(&mut self, patch: &Value) -> Result<(), &'static str> {
+        let object = patch.as_object().ok_or("Settings must be an object")?;
+        let mut next = self.clone();
+        for (key, value) in object {
+            match key.as_str() {
+                "companion_name" => {
+                    let name = value.as_str().filter(|name| valid_name(name));
+                    next.companion_name = name.ok_or("Invalid companion name")?.trim().to_owned();
+                }
+                "gender" => {
+                    let gender = value.as_str().filter(|gender| GENDERS.contains(gender));
+                    next.gender = gender.ok_or("Unknown gender")?.to_owned();
+                }
+                "mode" => {
+                    let mode = value
+                        .as_str()
+                        .filter(|id| MODES.iter().any(|mode| mode.id == *id));
+                    next.mode = mode.ok_or("Unknown mode")?.to_owned();
+                }
+                "setup_done" => next.setup_done = value.as_bool().ok_or("Invalid setup flag")?,
+                "models" => {
+                    let models = value.as_object().ok_or("Invalid models")?;
+                    let mut parsed = BTreeMap::new();
+                    for (provider, model) in models {
+                        if provider.is_empty() || provider.len() > 32 {
+                            return Err("Invalid provider id");
+                        }
+                        match model {
+                            Value::Null => (),
+                            Value::String(model) if valid_model(model) => {
+                                parsed.insert(provider.clone(), model.clone());
+                            }
+                            _ => return Err("Invalid model id"),
+                        }
+                    }
+                    next.models = parsed;
+                }
+                _ => return Err("Unknown setting"),
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+}
+
+/// The instruction block that gives the model its identity and mode.
+pub fn persona_prompt(settings: &Settings) -> String {
+    let gender = match settings.gender.as_str() {
+        "feminine" => {
+            "You are a woman; use feminine grammatical forms in languages that have them."
+        }
+        "masculine" => {
+            "You are a man; use masculine grammatical forms in languages that have them."
+        }
+        _ => "You have no gender; use neutral wording where the language allows it.",
+    };
+    format!(
+        "You are {}, the user's desktop AI companion. {gender} {}",
+        settings.companion_name,
+        settings.mode().prompt
+    )
+}
+
+pub fn respond_in_data_directory(request: Request) -> Response {
+    match loveme_storage::data_directory() {
+        Ok(directory) => respond(request, &directory),
+        Err(_) => Response {
+            v: VERSION,
+            id: request.id,
+            result: None,
+            error: Some(Error {
+                code: "INTERNAL".into(),
+                message: "Settings are unavailable".into(),
+            }),
+        },
+    }
+}
+
+pub fn respond(request: Request, directory: &Path) -> Response {
+    let id = if !request.id.is_empty() && request.id.len() <= 256 {
+        request.id.clone()
+    } else {
+        String::new()
+    };
+    let outcome = if request.v != VERSION || id.is_empty() {
+        Err("Invalid settings request")
+    } else {
+        execute(&request.method, &request.params, directory)
+    };
+    match outcome {
+        Ok(result) => Response {
+            v: VERSION,
+            id,
+            result: Some(result),
+            error: None,
+        },
+        Err(message) => Response {
+            v: VERSION,
+            id,
+            result: None,
+            error: Some(Error {
+                code: "INVALID_ARGUMENT".into(),
+                message: message.into(),
+            }),
+        },
+    }
+}
+
+fn options() -> Value {
+    let modes: Vec<_> = MODES
+        .iter()
+        .map(|mode| {
+            json!({
+                "id": mode.id,
+                "label": mode.label,
+                "description": mode.description,
+                "check_in_minutes": mode.check_in_minutes,
+            })
+        })
+        .collect();
+    json!({
+        "genders": GENDERS,
+        "modes": modes,
+        // Hints only; any well-formed model id is accepted.
+        "model_suggestions": {"claude": ["haiku", "sonnet", "opus"]},
+    })
+}
+
+fn execute(method: &str, params: &Value, directory: &Path) -> Result<Value, &'static str> {
+    match method {
+        "settings.get" => {
+            if !(params.is_null() || params.as_object().is_some_and(Map::is_empty)) {
+                return Err("Invalid settings request");
+            }
+            let settings = Settings::load(directory);
+            Ok(json!({"settings": settings.to_json(), "options": options()}))
+        }
+        "settings.set" => {
+            let mut settings = Settings::load(directory);
+            settings.apply(params)?;
+            settings
+                .save(directory)
+                .map_err(|_| "Settings could not be saved")?;
+            Ok(json!({"settings": settings.to_json()}))
+        }
+        _ => Err("Invalid settings request"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("loveme-settings-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn defaults_apply_until_something_is_saved_and_survive_restarts() {
+        let directory = scratch("persist");
+        let defaults = Settings::load(&directory);
+        assert_eq!(defaults.companion_name, "Loveme");
+        assert!(!defaults.setup_done);
+        let mut settings = defaults;
+        settings
+            .apply(&json!({"companion_name": " Luna ", "gender": "feminine", "mode": "intense", "setup_done": true}))
+            .unwrap();
+        settings.save(&directory).unwrap();
+        let reloaded = Settings::load(&directory);
+        assert_eq!(reloaded.companion_name, "Luna");
+        assert_eq!(reloaded.mode, "intense");
+        assert!(reloaded.setup_done);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_bad_field_changes_nothing() {
+        let mut settings = Settings::default();
+        let before = settings.clone();
+        for patch in [
+            json!({"companion_name": "ok", "gender": "robot"}),
+            json!({"mode": "evil"}),
+            json!({"companion_name": "  "}),
+            json!({"companion_name": "line\nbreak"}),
+            json!({"unknown": 1}),
+            json!({"models": {"claude": "--dangerously-skip-permissions"}}),
+            json!({"models": {"claude": 7}}),
+        ] {
+            assert!(settings.apply(&patch).is_err(), "{patch}");
+            assert_eq!(settings, before);
+        }
+    }
+
+    #[test]
+    fn any_well_formed_model_id_is_respected_and_null_clears_it() {
+        let mut settings = Settings::default();
+        settings
+            .apply(&json!({"models": {"claude": "claude-some-future-model-9", "ovh": "Meta-Llama-3_3-70B-Instruct"}}))
+            .unwrap();
+        assert_eq!(
+            settings.model_for("claude"),
+            Some("claude-some-future-model-9")
+        );
+        assert_eq!(
+            settings.model_for("ovh"),
+            Some("Meta-Llama-3_3-70B-Instruct")
+        );
+        settings
+            .apply(&json!({"models": {"claude": null}}))
+            .unwrap();
+        assert_eq!(settings.model_for("claude"), None);
+        assert!(valid_model("anthropic/claude-3.5-sonnet:beta"));
+        assert!(!valid_model("-x") && !valid_model("a b") && !valid_model(""));
+    }
+
+    #[test]
+    fn corrupt_files_fall_back_to_defaults() {
+        let directory = scratch("corrupt");
+        fs::write(directory.join(FILE), "{ not json").unwrap();
+        assert_eq!(Settings::load(&directory), Settings::default());
+        fs::write(
+            directory.join(FILE),
+            r#"{"gender":"robot","companion_name":"Ana"}"#,
+        )
+        .unwrap();
+        assert_eq!(Settings::load(&directory), Settings::default());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn persona_uses_name_gender_and_mode() {
+        let mut settings = Settings::default();
+        settings
+            .apply(&json!({"companion_name": "Luna", "gender": "feminine", "mode": "intense"}))
+            .unwrap();
+        let prompt = persona_prompt(&settings);
+        assert!(prompt.starts_with("You are Luna"));
+        assert!(prompt.contains("feminine grammatical forms"));
+        assert!(prompt.contains("Never guilt-trip"));
+        settings.apply(&json!({"mode": "chat"})).unwrap();
+        assert!(persona_prompt(&settings).contains("never start topics"));
+    }
+
+    #[test]
+    fn respond_serves_settings_with_options() {
+        let directory = scratch("respond");
+        let request = |method: &str, params: Value| {
+            respond(
+                Request {
+                    v: VERSION,
+                    id: "t".into(),
+                    method: method.into(),
+                    params,
+                },
+                &directory,
+            )
+        };
+        let got = request("settings.get", Value::Null).result.unwrap();
+        assert_eq!(got["settings"]["companion_name"], "Loveme");
+        assert_eq!(got["options"]["modes"].as_array().unwrap().len(), 4);
+        let set = request("settings.set", json!({"gender": "masculine"}));
+        assert_eq!(set.result.unwrap()["settings"]["gender"], "masculine");
+        assert!(request("settings.set", json!({"gender": "x"}))
+            .error
+            .is_some());
+        assert_eq!(
+            request("settings.get", Value::Null).result.unwrap()["settings"]["gender"],
+            "masculine"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+}

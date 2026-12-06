@@ -48,16 +48,14 @@ impl ClaudeCli {
         }
     }
 
-    /// Model aliases the CLI understands; anything else is rejected.
-    pub const MODELS: [&'static str; 3] = ["opus", "sonnet", "haiku"];
-
-    /// Pick a model alias, or `None` to use the CLI's own default.
-    pub fn set_model(&self, alias: Option<&str>) -> bool {
-        if alias.is_some_and(|alias| !Self::MODELS.contains(&alias)) {
+    /// Choose any well-formed model id (or alias), or `None` for the CLI's own
+    /// default. The value is passed to `--model`, so it must not look like a flag.
+    pub fn set_model(&self, model: Option<&str>) -> bool {
+        if model.is_some_and(|model| !valid_model(model)) {
             return false;
         }
         if let Ok(mut chosen) = self.chosen_model.lock() {
-            *chosen = alias.map(str::to_owned);
+            *chosen = model.map(str::to_owned);
             if let Ok(mut observed) = self.observed_model.lock() {
                 *observed = None;
             }
@@ -126,6 +124,15 @@ impl ClaudeCli {
         });
         Ok(receiver)
     }
+}
+
+fn valid_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 100
+        && !model.starts_with('-')
+        && model.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-' | '[' | ']')
+        })
 }
 
 fn build_prompt(messages: &[CloudMessage]) -> Result<(Option<&str>, String), OpenRouterError> {
@@ -353,13 +360,18 @@ echo '{"type":"result","is_error":false,"result":"ok"}'"#,
     }
 
     #[test]
-    fn only_known_model_aliases_can_be_chosen() {
+    fn any_well_formed_model_can_be_chosen_but_flags_are_rejected() {
         let provider = ClaudeCli::with_program("claude");
         assert_eq!(provider.chosen_model(), None);
-        assert!(provider.set_model(Some("haiku")));
-        assert_eq!(provider.chosen_model().as_deref(), Some("haiku"));
+        assert!(provider.set_model(Some("claude-some-future-model-9")));
+        assert_eq!(
+            provider.chosen_model().as_deref(),
+            Some("claude-some-future-model-9")
+        );
+        assert!(provider.set_model(Some("opus[1m]")));
         assert!(!provider.set_model(Some("--dangerously-skip-permissions")));
-        assert_eq!(provider.chosen_model().as_deref(), Some("haiku"));
+        assert!(!provider.set_model(Some("two words")));
+        assert_eq!(provider.chosen_model().as_deref(), Some("opus[1m]"));
         assert!(provider.set_model(None));
         assert_eq!(provider.chosen_model(), None);
     }

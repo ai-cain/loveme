@@ -1,5 +1,6 @@
 //! Detect which chat connections work and switch between them at runtime.
 
+use super::companion::{valid_model, Settings};
 use super::{CloudProvider, CloudState};
 use loveme_protocol::{Error, Request, Response, VERSION};
 use loveme_providers::claude::ClaudeCli;
@@ -180,6 +181,35 @@ pub fn privacy_notice(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Used when the user has not chosen a model for a provider. Claude defaults
+/// to its smallest model; every default can be replaced from the settings.
+pub fn default_model(provider: &str) -> Option<&'static str> {
+    match provider {
+        "claude" => Some("haiku"),
+        _ => None,
+    }
+}
+
+fn settings_directory() -> Option<std::path::PathBuf> {
+    loveme_storage::data_directory().ok()
+}
+
+fn chosen_model(provider: &str) -> Option<String> {
+    let settings = settings_directory().map(|directory| Settings::load(&directory))?;
+    settings
+        .model_for(provider)
+        .map(str::to_owned)
+        .or_else(|| default_model(provider).map(str::to_owned))
+}
+
+fn new_claude() -> ClaudeCli {
+    let cli = ClaudeCli::new();
+    if let Some(model) = chosen_model("claude") {
+        cli.set_model(Some(&model));
+    }
+    cli
+}
+
 pub fn build(id: &str, openrouter_key: Option<&str>) -> Result<Selection, (&'static str, String)> {
     let unavailable = |message: &str| ("PROVIDER_UNAVAILABLE", message.to_owned());
     let (provider, name) = match id {
@@ -190,14 +220,18 @@ pub fn build(id: &str, openrouter_key: Option<&str>) -> Result<Selection, (&'sta
             })
         }
         "claude" => match claude_signed_in() {
-            Ok(true) => (CloudProvider::Claude(ClaudeCli::new()), "claude"),
+            Ok(true) => (CloudProvider::Claude(new_claude()), "claude"),
             Ok(false) => return Err(unavailable("Claude CLI is not signed in")),
             Err(reason) => return Err(unavailable(reason)),
         },
         "ovh" => (
-            CloudProvider::Ovh(
-                Ovh::new().map_err(|_| unavailable("Invalid OVHcloud configuration"))?,
-            ),
+            CloudProvider::Ovh({
+                let ovh = Ovh::new().map_err(|_| unavailable("Invalid OVHcloud configuration"))?;
+                match chosen_model("ovh") {
+                    Some(model) => ovh.with_model(&model),
+                    None => ovh,
+                }
+            }),
             "ovh",
         ),
         "openrouter" => {
@@ -309,23 +343,43 @@ fn execute(
                 .as_object()
                 .filter(|value| value.len() == 1)
                 .ok_or_else(invalid)?;
-            let alias = match object.get("model").ok_or_else(invalid)? {
+            let model = match object.get("model").ok_or_else(invalid)? {
                 Value::Null => None,
-                Value::String(alias) => Some(alias.as_str()),
+                Value::String(model) if valid_model(model) => Some(model.as_str()),
                 _ => return Err(invalid()),
             };
-            let (cloud, _) = handle.current();
-            let Some(CloudProvider::Claude(cli)) = cloud.as_deref().map(|cloud| &cloud.provider)
-            else {
+            let (cloud, active) = handle.current();
+            if !matches!(active, "claude" | "ovh") {
                 return Err((
                     "PROVIDER_UNAVAILABLE",
-                    "Model choice is only available for Claude CLI".to_owned(),
+                    "The active connection does not support choosing a model".to_owned(),
                 ));
-            };
-            if !cli.set_model(alias) {
-                return Err(invalid());
             }
-            Ok(json!({"model_choice": alias}))
+            let directory =
+                settings_directory().ok_or(("INTERNAL", "Settings are unavailable".to_owned()))?;
+            let mut settings = Settings::load(&directory);
+            let mut models = settings.models.clone();
+            match model {
+                Some(model) => models.insert(active.to_owned(), model.to_owned()),
+                None => models.remove(active),
+            };
+            settings
+                .apply(&json!({"models": models}))
+                .map_err(|message| ("INVALID_ARGUMENT", message.to_owned()))?;
+            settings
+                .save(&directory)
+                .map_err(|_| ("INTERNAL", "Settings could not be saved".to_owned()))?;
+            // The Claude CLI takes the new model on its next message; others are rebuilt.
+            match cloud.as_deref().map(|cloud| &cloud.provider) {
+                Some(CloudProvider::Claude(cli)) => {
+                    let effective = model
+                        .map(str::to_owned)
+                        .or_else(|| default_model("claude").map(str::to_owned));
+                    cli.set_model(effective.as_deref());
+                }
+                _ => handle.replace(build(active, handle.openrouter_key.as_deref())?),
+            }
+            Ok(json!({"model_choice": model}))
         }
         _ => Err(invalid()),
     }
@@ -393,15 +447,15 @@ mod tests {
     }
 
     #[test]
-    fn model_choice_requires_the_claude_connection_and_a_known_alias() {
+    fn model_choice_needs_a_connection_that_supports_it_and_a_well_formed_id() {
         let handle = ProviderHandle::new(Selection::none(), None);
-        let code = |params: Value| {
-            respond(request("provider.model.set", params), &handle)
+        let code = |handle: &ProviderHandle, params: Value| {
+            respond(request("provider.model.set", params), handle)
                 .error
                 .map(|error| error.code)
         };
         assert_eq!(
-            code(json!({"model": "haiku"})).as_deref(),
+            code(&handle, json!({"model": "anything-1"})).as_deref(),
             Some("PROVIDER_UNAVAILABLE")
         );
         let claude = ProviderHandle::from(Some(Arc::new(CloudState {
@@ -409,22 +463,15 @@ mod tests {
             active: Mutex::new(HashMap::new()),
             cancellations: Mutex::new(HashMap::new()),
         })));
-        let set = |params: Value| respond(request("provider.model.set", params), &claude);
-        assert_eq!(
-            set(json!({"model": "haiku"})).result,
-            Some(json!({"model_choice": "haiku"}))
-        );
-        assert_eq!(
-            set(json!({"model": "gpt-9"}))
-                .error
-                .map(|error| error.code)
-                .as_deref(),
-            Some("INVALID_ARGUMENT")
-        );
-        assert_eq!(
-            set(json!({"model": null})).result,
-            Some(json!({"model_choice": null}))
-        );
+        for bad in [json!({"model": "--flag"}), json!({"model": 3}), json!({})] {
+            assert_eq!(code(&claude, bad).as_deref(), Some("INVALID_ARGUMENT"));
+        }
+    }
+
+    #[test]
+    fn claude_defaults_to_its_smallest_model_and_others_have_no_default() {
+        assert_eq!(default_model("claude"), Some("haiku"));
+        assert_eq!(default_model("ovh"), None);
     }
 
     #[test]
