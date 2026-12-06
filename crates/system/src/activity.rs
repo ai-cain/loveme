@@ -25,6 +25,14 @@ pub struct Media {
     pub title: String,
 }
 
+/// A repository found through the editors and agents the user has running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DevProject {
+    pub project: Project,
+    /// The tools (agents, editors, language servers) running in it.
+    pub tools: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     pub name: String,
@@ -232,6 +240,73 @@ pub fn project(directory: &Path, ignore: &[String]) -> Option<Project> {
     })
 }
 
+fn tool_matches(tools: &[String], name: &str) -> Option<String> {
+    let name = name.to_lowercase();
+    tools
+        .iter()
+        .map(|tool| tool.trim().to_lowercase())
+        .find(|tool| !tool.is_empty() && name.starts_with(tool.as_str()))
+}
+
+/// Repositories that the user's running editors, language servers and AI
+/// agents are working in, found from each process's working directory.
+pub fn dev_projects(tools: &[String], ignore: &[String]) -> Vec<DevProject> {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    dev_projects_in(Path::new("/proc"), uid, tools, ignore)
+}
+
+fn dev_projects_in(proc: &Path, uid: u32, tools: &[String], ignore: &[String]) -> Vec<DevProject> {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(proc) else {
+        return Vec::new();
+    };
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(pid) = file_name
+            .to_str()
+            .filter(|name| name.bytes().all(|b| b.is_ascii_digit()))
+        else {
+            continue;
+        };
+        let directory = proc.join(pid);
+        if std::fs::metadata(&directory).map_or(true, |meta| meta.uid() != uid) {
+            continue;
+        }
+        let Some(comm) = std::fs::read_to_string(directory.join("comm")).ok() else {
+            continue;
+        };
+        let Some(tool) = tool_matches(tools, comm.trim()) else {
+            continue;
+        };
+        let Ok(cwd) = std::fs::read_link(directory.join("cwd")) else {
+            continue;
+        };
+        let Some(root) =
+            git(&cwd, &["rev-parse", "--show-toplevel"]).map(|out| out.trim().to_owned())
+        else {
+            continue;
+        };
+        let tools_here = found.entry(root).or_default();
+        if !tools_here.contains(&tool) {
+            tools_here.push(tool);
+        }
+    }
+    found
+        .into_iter()
+        .take(MAX_ITEMS)
+        .filter_map(|(root, mut tools)| {
+            tools.sort();
+            Some(DevProject {
+                project: project(Path::new(&root), ignore)?,
+                tools,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +386,59 @@ mod tests {
         assert!(is_ignored(&["WhatsApp".into()], &["zen", "(2) whatsapp"]));
         assert!(!is_ignored(&["  ".into(), "".into()], &["anything"]));
         assert!(!is_ignored(&[], &["anything"]));
+    }
+
+    #[test]
+    fn projects_are_discovered_from_the_working_directory_of_running_dev_tools() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("loveme-devtools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("work/app");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        let sh = |args: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success());
+        };
+        sh(&["init", "-q", "-b", "main"]);
+        sh(&["config", "user.email", "t@example.com"]);
+        sh(&["config", "user.name", "t"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        sh(&["add", "."]);
+        sh(&["commit", "-q", "-m", "fix: the thing"]);
+        let proc = base.join("proc");
+        let fake = |pid: &str, comm: &str, cwd: &Path| {
+            std::fs::create_dir_all(proc.join(pid)).unwrap();
+            std::fs::write(proc.join(pid).join("comm"), format!("{comm}\n")).unwrap();
+            symlink(cwd, proc.join(pid).join("cwd")).unwrap();
+        };
+        fake("10", "claude", &repo);
+        fake("11", "rust-analyzer-2", &repo.join("src"));
+        fake("12", "bash", &repo);
+        fake("13", "codex", &base);
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        let tools = vec![
+            "claude".to_owned(),
+            "codex".to_owned(),
+            "rust-analyzer".to_owned(),
+        ];
+        let found = dev_projects_in(&proc, uid, &tools, &[]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].project.name, "app");
+        assert_eq!(found[0].project.commits, vec!["fix: the thing".to_owned()]);
+        assert_eq!(
+            found[0].tools,
+            vec!["claude".to_owned(), "rust-analyzer".to_owned()]
+        );
+        assert!(dev_projects_in(&proc, uid, &tools, &["app".to_owned()]).is_empty());
+        assert!(dev_projects_in(&proc, uid.wrapping_add(1), &tools, &[]).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -7,7 +7,7 @@ export type Settings = {
   user_gender: string;
   mode: string;
   setup_done: boolean;
-  awareness: { apps: boolean; windows: boolean; music: boolean; projects: string[]; ignore: string[] };
+  awareness: { apps: boolean; windows: boolean; music: boolean; detect_projects: boolean; dev_tools: string[]; projects: string[]; ignore: string[] };
   models: Record<string, string>;
 };
 export type ModeOption = { id: string; label: string; description: string; check_in_minutes: number | null };

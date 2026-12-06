@@ -70,6 +70,10 @@ pub struct Awareness {
     pub apps: bool,
     pub windows: bool,
     pub music: bool,
+    /// Find repositories through the editors and AI agents that are running.
+    pub detect_projects: bool,
+    /// Process names (prefixes) treated as editors, language servers or agents.
+    pub dev_tools: Vec<String>,
     /// Absolute paths of git repositories to read commit titles from.
     pub projects: Vec<String>,
     /// Anything containing one of these words is dropped before it is sent.
@@ -82,6 +86,21 @@ impl Default for Awareness {
             apps: false,
             windows: true,
             music: false,
+            detect_projects: true,
+            dev_tools: [
+                "claude",
+                "codex",
+                "gemini",
+                "nvim",
+                "vim",
+                "zed",
+                "code",
+                "rust-analyzer",
+                "gopls",
+                "pyright",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             projects: Vec::new(),
             ignore: Vec::new(),
         }
@@ -90,7 +109,7 @@ impl Default for Awareness {
 
 impl Awareness {
     pub fn any(&self) -> bool {
-        self.apps || self.windows || self.music || !self.projects.is_empty()
+        self.apps || self.windows || self.music || self.detect_projects || !self.projects.is_empty()
     }
 
     fn apply(&mut self, patch: &Value) -> Result<(), &'static str> {
@@ -101,6 +120,10 @@ impl Awareness {
                 "apps" => next.apps = value.as_bool().ok_or("Invalid awareness flag")?,
                 "windows" => next.windows = value.as_bool().ok_or("Invalid awareness flag")?,
                 "music" => next.music = value.as_bool().ok_or("Invalid awareness flag")?,
+                "detect_projects" => {
+                    next.detect_projects = value.as_bool().ok_or("Invalid awareness flag")?
+                }
+                "dev_tools" => next.dev_tools = string_list(value, valid_tool)?,
                 "projects" => next.projects = string_list(value, valid_path)?,
                 "ignore" => next.ignore = string_list(value, valid_ignore)?,
                 _ => return Err("Unknown awareness setting"),
@@ -115,6 +138,8 @@ impl Awareness {
             "apps": self.apps,
             "windows": self.windows,
             "music": self.music,
+            "detect_projects": self.detect_projects,
+            "dev_tools": self.dev_tools,
             "projects": self.projects,
             "ignore": self.ignore,
         })
@@ -142,6 +167,14 @@ fn string_list(value: &Value, valid: fn(&str) -> bool) -> Result<Vec<String>, &'
 
 fn valid_path(path: &str) -> bool {
     path.starts_with('/') && path.len() <= 400 && !path.chars().any(char::is_control)
+}
+
+fn valid_tool(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 fn valid_ignore(word: &str) -> bool {
@@ -550,7 +583,15 @@ mod tests {
         settings
             .apply(&json!({"awareness": {"windows": false}}))
             .unwrap();
+        assert!(settings.awareness.detect_projects);
+        assert!(settings.awareness.dev_tools.contains(&"claude".to_owned()));
+        settings
+            .apply(&json!({"awareness": {"detect_projects": false}}))
+            .unwrap();
         assert!(!settings.awareness.any());
+        assert!(settings
+            .apply(&json!({"awareness": {"dev_tools": ["--bad", "a b"]}}))
+            .is_err());
         settings
             .apply(&json!({"awareness": {"windows": true, "music": true, "projects": ["/home/u/code/app", "/home/u/code/app"], "ignore": ["bank", "whatsapp"]}}))
             .unwrap();

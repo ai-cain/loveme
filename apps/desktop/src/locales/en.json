@@ -194,5 +194,6 @@
   "awareness.yourProvider": "your provider",
   "onboarding.windows": "Let {companion} see my open windows and their titles (browser tabs, editor projects)",
   "onboarding.windowsHint": "Titles are sent to your AI connection with each message. You can turn it off or add more sources later in Settings.",
-  "toast.close": "Close notice"
+  "toast.close": "Close notice",
+  "see.detect_projects": "Projects found through my editor and AI agents: commit titles and changed file names"
 }

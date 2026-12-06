@@ -34,11 +34,24 @@ pub fn awareness_context(settings: &Settings) -> String {
     } else {
         None
     };
-    let projects: Vec<_> = awareness
-        .projects
-        .iter()
-        .filter_map(|path| activity::project(Path::new(path), ignore))
-        .collect();
+    let mut projects: Vec<activity::DevProject> = if awareness.detect_projects {
+        activity::dev_projects(&awareness.dev_tools, ignore)
+    } else {
+        Vec::new()
+    };
+    for path in &awareness.projects {
+        if let Some(project) = activity::project(Path::new(path), ignore) {
+            if !projects
+                .iter()
+                .any(|found| found.project.name == project.name)
+            {
+                projects.push(activity::DevProject {
+                    project,
+                    tools: Vec::new(),
+                });
+            }
+        }
+    }
     describe_awareness(
         windows.as_deref(),
         apps.as_deref(),
@@ -52,7 +65,7 @@ pub fn describe_awareness(
     windows: Option<&[activity::Window]>,
     apps: Option<&[apps::AppUsage]>,
     media: Option<&[activity::Media]>,
-    projects: &[activity::Project],
+    projects: &[activity::DevProject],
     projects_enabled: bool,
 ) -> String {
     let mut text = String::from("Activity the user chose to share, read just now. ");
@@ -105,7 +118,8 @@ pub fn describe_awareness(
             text.push_str(&format!("Playing now: {}. ", list.join("; ")));
         }
     }
-    for project in projects {
+    for dev in projects {
+        let project = &dev.project;
         let commits = if project.commits.is_empty() {
             "none".to_owned()
         } else {
@@ -116,15 +130,20 @@ pub fn describe_awareness(
         } else {
             project.changed_files.join(", ")
         };
+        let running = if dev.tools.is_empty() {
+            String::new()
+        } else {
+            format!(", open in {}", dev.tools.join(", "))
+        };
         text.push_str(&format!(
-            "Project {} (branch {}): recent commits: {commits}. Uncommitted files: {files}. ",
+            "Project {} (branch {}{running}): recent commits: {commits}. Uncommitted files: {files}. ",
             project.name, project.branch
         ));
     }
     if projects_enabled && projects.is_empty() {
-        text.push_str("The chosen projects could not be read. ");
+        text.push_str("No project could be read right now. ");
     }
-    text.push_str("Use this when the user asks what they are doing, listening to or working on, or to comment naturally. Never invent activity that is not listed, and say plainly that you only see titles and names, not their content.");
+    text.push_str("Deduce what the user is doing instead of only listing it: an editor or IDE window means they are coding, and its title names the project or file; that project's commits and uncommitted files show what they are working on; browser window titles show what they are reading or searching; AI agents running (claude, codex) mean they are working with agents in those projects; media shows what they are listening to. Answer confidently and naturally from this evidence, naming the project, the files and the latest commit titles. Earlier messages in this conversation may say you could not see anything; that was before these sources were on, so ignore them. Never invent activity that is not listed, and say plainly that you only see titles and names, not content.");
     text
 }
 
@@ -261,6 +280,7 @@ mod tests {
     fn awareness_text_lists_only_what_was_enabled_and_never_claims_more() {
         let mut settings = Settings::default();
         settings.awareness.windows = false;
+        settings.awareness.detect_projects = false;
         let off = awareness_context(&settings);
         assert!(off.contains("has not turned on any activity source"));
         assert!(off.contains("never claim you can see anything"));
@@ -269,6 +289,7 @@ mod tests {
         assert!(on.starts_with("Activity the user chose to share"));
         assert!(!on.contains("Open windows"));
         assert!(on.contains("only see titles and names"));
+        assert!(on.contains("Deduce what the user is doing"));
         let text = describe_awareness(
             Some(&[activity::Window {
                 class: "zen".into(),
@@ -284,11 +305,14 @@ mod tests {
                 artist: "Band".into(),
                 title: "Song".into(),
             }]),
-            &[activity::Project {
-                name: "loveme".into(),
-                branch: "main".into(),
-                commits: vec!["feat: x".into()],
-                changed_files: vec!["a.rs".into()],
+            &[activity::DevProject {
+                project: activity::Project {
+                    name: "loveme".into(),
+                    branch: "main".into(),
+                    commits: vec!["feat: x".into()],
+                    changed_files: vec!["a.rs".into()],
+                },
+                tools: vec!["claude".into(), "zed".into()],
             }],
             true,
         );
@@ -296,7 +320,7 @@ mod tests {
             "zen: \"Rust docs\" [focused]",
             "firefox (900 MB)",
             "\"Song\" by Band in spotify",
-            "Project loveme (branch main): recent commits: feat: x",
+            "Project loveme (branch main, open in claude, zed): recent commits: feat: x",
             "Uncommitted files: a.rs",
         ] {
             assert!(text.contains(expected), "{expected}");

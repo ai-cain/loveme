@@ -3,8 +3,8 @@ import { useI18n } from "./i18n";
 import type { Settings } from "./Companion";
 
 type Request = <T>(method: string, params: object) => Promise<T>;
-type Source = "windows" | "music" | "apps";
-const SOURCES: Source[] = ["windows", "music", "apps"];
+type Source = "windows" | "music" | "apps" | "detect_projects";
+const SOURCES: Source[] = ["windows", "detect_projects", "music", "apps"];
 
 /** Per-source consent for what the companion may know about the user's computer. */
 export function AwarenessCard({ request, settings, companion, providerName, onSaved }: {

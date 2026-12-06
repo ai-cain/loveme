@@ -194,5 +194,6 @@
   "awareness.yourProvider": "tu proveedor",
   "onboarding.windows": "Que {companion} vea mis ventanas abiertas y sus títulos (pestañas del navegador, proyectos del editor)",
   "onboarding.windowsHint": "Los títulos se envían a tu conexión con la IA con cada mensaje. Puedes desactivarlo o añadir más fuentes después en Ajustes.",
-  "toast.close": "Cerrar aviso"
+  "toast.close": "Cerrar aviso",
+  "see.detect_projects": "Proyectos que detecte con mi editor y mis agentes de IA: títulos de commit y nombres de archivos cambiados"
 }
