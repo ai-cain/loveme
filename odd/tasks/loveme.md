@@ -13,6 +13,8 @@ Delivery: local work; verification uses the relevant Cargo and frontend checks.
 - S6: "os ea csutimizar incluso de como debe llamarme etc :)" — provide a persistent, editable preferred name that Loveme uses when addressing the user. With no name configured, do not invent one. Assumption for “etc”: include compact controls for reply language (automatic, English, Spanish) and conversational tone (warm, playful, direct), and apply them to real provider prompts.
 - S7: "ademas la interface quiero que sea  tipo omarchy ese nivel  de belleza y en terminal quiero colorido una belleza también" — continue the Omarchy-inspired visual quality goal in the desktop and terminal interfaces.
 - S8: "siga con el plan porfa........ con audio etc okay letsgo xd" — continue the roadmap through usable audio features, integrating phases in dependency order. Audio capture must be user initiated and previewed before sending for transcription.
+- S9: "ademas en ese md quiero que haya 3 modos, o mas modo, modo que pregunta y respuesta.... modo   novia normal o no se depende de su rol es decir intensa, muy toxico que a cada rato te dice ocmo va etc  aca darato e motiva otro que te pregunta cada cierto tiempo y mas cosas me entiends" — selectable companion modes, each combining a persona (role and tone) with how often Loveme speaks first. Assumed starting set: Chat (only answers), Companion (warm, occasional check-ins), Intense (very frequent check-ins, constant motivation and affection), Curious (asks a question every so often). Assumption: "intense" never uses guilt, manipulation or controlling language, and every mode can be muted.
+- S10: "pero lea el plan que de la nada me diga que hago que me diga si voy bien etc o sea que se envie mensaje   solo y me responda tipo de l anda vas bien, veo un bugs corrigiendo o cosas asi mee ntiendes o que incluso lea titulos de commit me entiendes claro debe usar siempre el modelo mas  pequeño xd" — Loveme sends messages on its own, using the plan, commit titles and changed file names of a project folder the user chooses (opt-in), always with the smallest available model. Assumption: it speaks only when something changed, never reads diff contents.
 
 ## Tasks
 
@@ -21,9 +23,10 @@ Delivery: local work; verification uses the relevant Cargo and frontend checks.
 - T3 (S1–S2, delegated): terminal interface — chat implemented, tasks in progress; desktop follows shared core.
 - T4 (S1): tasks and reminders implemented; audio capture primitives and system context exist; user-facing audio integration, profile customization, and desktop workflow remain.
 - T5 (S1–S3): verification and documented limitations — pending implementation.
-- T6 (S4, S6): provider configuration and status, persistent user profile, and real chat personalization — delegated backend writer; active after mapping.
-- T7 (S2, S5–S7): desktop visual redesign and profile controls — delegated UI implementation complete; runtime profile integration awaits T6.
-- T8 (S8): audio capture/transcription/speech integration — delegated only after T6/T7 settle their shared app surfaces; pending.
+- T6 (S4, S6): provider configuration and status, persistent user profile, and real chat personalization — done: runtime provider detection and switching, active model shown, profile applied to provider prompts (commits 5230630, 03c7297).
+- T7 (S2, S5–S7): desktop visual redesign and profile controls — done, including new chat, live streaming and opt-in desktop awareness.
+- T8 (S8): audio capture/transcription/speech integration — pending; T6/T7 are settled.
+- T9 (S9, S10): companion modes and proactive messages — pending; design confirmed with the user first.
 
 ## Log
 
@@ -40,3 +43,5 @@ Delivery: local work; verification uses the relevant Cargo and frontend checks.
 - L8: "siga con el plan porfa........ con audio etc okay letsgo xd"
 - L9: Provider research verified OVHcloud documents anonymous speech-to-text using its OpenAI-compatible audio transcription API; audio is a cloud operation and must remain user initiated.
 - T7 evidence: UI writer observed RED then GREEN for profile normalization; `pnpm test` and `pnpm run build` pass. Parent reran `pnpm test` successfully. UI provider state labels Mock as simulated and cloud providers as remote.
+- L10: "ademas en ese md quiero que haya 3 modos, o mas modo, modo que pregunta y respuesta.... modo   novia normal o no se depende de su rol es decir intensa, muy toxico que a cada rato te dice ocmo va etc  aca darato e motiva otro que te pregunta cada cierto tiempo y mas cosas me entiends"
+- L11: "pero lea el plan que de la nada me diga que hago que me diga si voy bien etc o sea que se envie mensaje   solo y me responda tipo de l anda vas bien, veo un bugs corrigiendo o cosas asi mee ntiendes o que incluso lea titulos de commit me entiendes claro debe usar siempre el modelo mas  pequeño xd"
