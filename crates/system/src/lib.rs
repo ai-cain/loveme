@@ -1,5 +1,6 @@
 //! Opt-in aggregate resource sampling and local event throttling.
 
+pub mod activity;
 pub mod apps;
 
 use std::fs::File;

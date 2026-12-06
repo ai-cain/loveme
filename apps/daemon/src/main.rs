@@ -901,10 +901,8 @@ fn cloud_context(
         "{} {name_instruction} {language_instruction} {tone_instruction}",
         companion::persona_prompt(settings)
     );
-    if let Some(awareness) = system::awareness_context() {
-        system.push(' ');
-        system.push_str(&awareness);
-    }
+    system.push(' ');
+    system.push_str(&system::awareness_context(settings));
     let mut messages = vec![CloudMessage {
         role: "system".into(),
         content: system,

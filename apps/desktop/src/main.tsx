@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { I18nProvider, useI18n } from "./i18n";
 import { ProviderPicker } from "./ProviderPicker";
+import { AwarenessCard } from "./Awareness";
 import { CompanionSettings, ModelSetting, Onboarding, type Settings, type SettingsReply } from "./Companion";
 import "./style.css";
 import { isCurrent, pageBackward, pageForward, requestId, definitiveChatFailure, providerInfo, normalizeProfile } from "./logic.mjs";
@@ -34,7 +35,6 @@ function App() {
   const scroller = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const conversation = useRef(localStorage.getItem("loveme.conversation") || "default");
-  const [awareness, setAwareness] = useState(false);
   const [noProvider, setNoProvider] = useState(false);
   const [model, setModel] = useState("");
   const [settingsReply, setSettingsReply] = useState<SettingsReply | null>(null);
@@ -119,15 +119,6 @@ function App() {
       setLive((current) => current && { ...current, assistant: current.assistant + event.payload.text });
     }).then((unlisten) => { if (cancelled) unlisten(); else stop = unlisten; });
     return () => { cancelled = true; stop?.(); };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const remembered = localStorage.getItem("loveme.awareness") === "1";
-    void request<{ enabled?: boolean }>("system.awareness.set", { enabled: remembered })
-      .then((result) => { if (active) setAwareness(result.enabled === true); })
-      .catch(() => { if (active) setAwareness(false); });
-    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -321,17 +312,6 @@ function App() {
     if (page !== "chat") navigate("chat");
   }
 
-  async function toggleAwareness() {
-    const enabled = !awareness;
-    try {
-      await request("system.awareness.set", { enabled });
-      localStorage.setItem("loveme.awareness", enabled ? "1" : "0");
-      setAwareness(enabled);
-    } catch (error) {
-      setNotice(t("notice.awarenessFailed", { error: String(error) }));
-    }
-  }
-
   async function nextPage() {
     if (next === null || loading) return;
     const old = after;
@@ -389,11 +369,7 @@ function App() {
                 <div className="profile-actions"><button className="send" disabled={savingProfile || loading || (nameDraft.trim() === preferredName && languageDraft === language && toneDraft === tone)}>{savingProfile ? t("profile.saving") : t("profile.save")}</button><button className="clear-button" type="button" disabled={savingProfile || loading || (!nameDraft && !preferredName)} onClick={() => void clearPreferredName()}>{t("profile.clear")}</button></div>
               </form>
             </section>
-            <section className="settings-card awareness-card" aria-labelledby="awareness-title">
-              <div className="settings-card-heading"><span className="settings-icon">◐</span><div><h2 id="awareness-title">{t("awareness.title")}</h2><p>{t("awareness.lead", { companion: companionName })}</p></div></div>
-              <div className="awareness-row"><label className="switch"><input type="checkbox" role="switch" checked={awareness} onChange={() => void toggleAwareness()} /><span>{awareness ? t("awareness.on") : t("awareness.off")}</span></label></div>
-              <p className="provider-privacy">{t("awareness.privacy", { provider: provider?.name ?? t("awareness.yourProvider") })}</p>
-            </section>
+            {settingsReply && <AwarenessCard request={request} settings={settingsReply.settings} companion={companionName} providerName={provider?.name ?? t("awareness.yourProvider")} onSaved={(settings) => setSettingsReply({ ...settingsReply, settings })} />}
             <section className="settings-card provider-card" aria-labelledby="provider-title">
               <div className="settings-card-heading"><span className="settings-icon">◉</span><div><h2 id="provider-title">{t("connection.title")}</h2><p>{t("connection.lead", { companion: companionName })}</p></div></div>
               <div className={`provider-detail provider-detail-${provider?.id ?? "none"}`}><span className={`provider-orb ${provider?.id === "mock" ? "is-mock" : provider ? "is-online" : ""}`} /><div><strong>{provider ? provider.id === "mock" ? t("connection.mock") : provider.name : t("connection.none")}</strong><small>{provider ? provider.id === "mock" ? t("connection.mockBody") : t("connection.cloudBody") : t("connection.offlineBody")}</small></div><span className="provider-badge">{provider?.id === "mock" ? t("connection.badgeDemo") : provider ? t("connection.badgeOnline") : t("connection.badgeOffline")}</span></div>

@@ -1,59 +1,130 @@
 //! Handle explicit, session-scoped access to aggregate Linux resources.
 
+use super::companion::Settings;
 use loveme_protocol::{Error, Request, Response, MAX_REQUEST_ID_BYTES, VERSION};
-use loveme_system::{ResourceEvent, ResourceMonitor};
+use loveme_system::{activity, apps, ResourceEvent, ResourceMonitor};
 use serde_json::{json, Value};
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const METHODS: [&str; 5] = [
-    "system.status",
-    "system.permissions.set",
-    "system.sample",
-    "system.awareness",
-    "system.awareness.set",
-];
+pub const METHODS: [&str; 3] = ["system.status", "system.permissions.set", "system.sample"];
 
-/// Session-scoped consent to describe running apps to the chat provider.
-/// Off until the user explicitly enables it and never persisted.
-static AWARENESS: AtomicBool = AtomicBool::new(false);
-
-/// What the user chose to share about their desktop, or `None` when disabled.
-pub fn awareness_context() -> Option<String> {
-    if !AWARENESS.load(Ordering::Acquire) {
-        return None;
+/// What the user chose to share about their desktop, as text for the prompt.
+/// The same text is shown in Settings so nothing is sent without being visible.
+pub fn awareness_context(settings: &Settings) -> String {
+    let awareness = &settings.awareness;
+    if !awareness.any() {
+        return "The user has not turned on any activity source yet. If they ask what they are doing, say so briefly and tell them they can turn sources on in Settings under \"What I can see\"; never claim you can see anything.".to_owned();
     }
-    let apps = loveme_system::apps::running_apps(8).unwrap_or_default();
-    Some(describe_awareness(
-        loveme_system::apps::active_window_app().as_deref(),
-        &apps,
-    ))
+    let ignore = &awareness.ignore;
+    let windows = if awareness.windows {
+        Some(activity::windows(ignore))
+    } else {
+        None
+    };
+    let apps = if awareness.apps {
+        Some(apps::running_apps(8).unwrap_or_default())
+    } else {
+        None
+    };
+    let media = if awareness.music {
+        Some(activity::now_playing(ignore))
+    } else {
+        None
+    };
+    let projects: Vec<_> = awareness
+        .projects
+        .iter()
+        .filter_map(|path| activity::project(Path::new(path), ignore))
+        .collect();
+    describe_awareness(
+        windows.as_deref(),
+        apps.as_deref(),
+        media.as_deref(),
+        &projects,
+        !awareness.projects.is_empty(),
+    )
 }
 
-fn describe_awareness(active: Option<&str>, apps: &[loveme_system::apps::AppUsage]) -> String {
-    let mut text = String::from("The user chose to share their desktop activity with you. ");
-    match active {
-        Some(active) => text.push_str(&format!("Focused app: {active}. ")),
-        None => text.push_str("The focused app is unknown. "),
+pub fn describe_awareness(
+    windows: Option<&[activity::Window]>,
+    apps: Option<&[apps::AppUsage]>,
+    media: Option<&[activity::Media]>,
+    projects: &[activity::Project],
+    projects_enabled: bool,
+) -> String {
+    let mut text = String::from("Activity the user chose to share, read just now. ");
+    if let Some(windows) = windows {
+        if windows.is_empty() {
+            text.push_str("Open windows: none visible. ");
+        } else {
+            let list: Vec<_> = windows
+                .iter()
+                .map(|window| {
+                    let focus = if window.focused { " [focused]" } else { "" };
+                    if window.title.is_empty() {
+                        format!("{}{focus}", window.class)
+                    } else {
+                        format!("{}: \"{}\"{focus}", window.class, window.title)
+                    }
+                })
+                .collect();
+            text.push_str(&format!("Open windows (app: title): {}. ", list.join("; ")));
+        }
     }
-    if apps.is_empty() {
-        text.push_str("No running apps could be read. ");
-    } else {
+    if let Some(apps) = apps {
         let list: Vec<_> = apps
             .iter()
             .map(|app| format!("{} ({} MB)", app.name, app.memory_mb))
             .collect();
         text.push_str(&format!(
-            "Largest running apps right now: {}. ",
-            list.join(", ")
+            "Largest running apps: {}. ",
+            if list.is_empty() {
+                "none".to_owned()
+            } else {
+                list.join(", ")
+            }
         ));
     }
-    text.push_str(
-        "Mention this only when the user asks what they are doing or what is running, \
-         and say plainly that you only see app names, not their content.",
-    );
+    if let Some(media) = media {
+        if media.is_empty() {
+            text.push_str("Nothing is playing. ");
+        } else {
+            let list: Vec<_> = media
+                .iter()
+                .map(|item| {
+                    if item.artist.is_empty() {
+                        format!("\"{}\" in {}", item.title, item.player)
+                    } else {
+                        format!("\"{}\" by {} in {}", item.title, item.artist, item.player)
+                    }
+                })
+                .collect();
+            text.push_str(&format!("Playing now: {}. ", list.join("; ")));
+        }
+    }
+    for project in projects {
+        let commits = if project.commits.is_empty() {
+            "none".to_owned()
+        } else {
+            project.commits.join("; ")
+        };
+        let files = if project.changed_files.is_empty() {
+            "none".to_owned()
+        } else {
+            project.changed_files.join(", ")
+        };
+        text.push_str(&format!(
+            "Project {} (branch {}): recent commits: {commits}. Uncommitted files: {files}. ",
+            project.name, project.branch
+        ));
+    }
+    if projects_enabled && projects.is_empty() {
+        text.push_str("The chosen projects could not be read. ");
+    }
+    text.push_str("Use this when the user asks what they are doing, listening to or working on, or to comment naturally. Never invent activity that is not listed, and say plainly that you only see titles and names, not their content.");
     text
 }
 
@@ -95,21 +166,6 @@ fn execute(method: &str, params: &Value, monitor: &Mutex<ResourceMonitor>) -> Re
                 .and_then(Value::as_bool)
                 .ok_or_else(invalid)?;
             monitor.set_enabled(enabled);
-            Ok(json!({"enabled": enabled}))
-        }
-        "system.awareness" if no_params => {
-            Ok(json!({"enabled": AWARENESS.load(Ordering::Acquire)}))
-        }
-        "system.awareness.set" => {
-            let params = params
-                .as_object()
-                .filter(|value| value.len() == 1)
-                .ok_or_else(invalid)?;
-            let enabled = params
-                .get("enabled")
-                .and_then(Value::as_bool)
-                .ok_or_else(invalid)?;
-            AWARENESS.store(enabled, Ordering::Release);
             Ok(json!({"enabled": enabled}))
         }
         "system.sample" if no_params => {
@@ -202,47 +258,47 @@ mod tests {
     }
 
     #[test]
-    fn awareness_is_opt_in_and_describes_only_app_names() {
-        let monitor = Mutex::new(new_monitor().unwrap());
-        let request = |method: &str, params| {
-            respond(
-                Request {
-                    v: VERSION,
-                    id: "test".into(),
-                    method: method.into(),
-                    params,
-                },
-                &monitor,
-            )
-        };
-        assert_eq!(
-            request("system.awareness", Value::Null).result,
-            Some(json!({"enabled": false}))
-        );
-        assert!(awareness_context().is_none());
-        assert_eq!(
-            request("system.awareness.set", json!({"enabled": "yes"}))
-                .error
-                .unwrap()
-                .code,
-            "INVALID_ARGUMENT"
-        );
-        assert_eq!(
-            request("system.awareness.set", json!({"enabled": true})).result,
-            Some(json!({"enabled": true}))
-        );
-        assert!(awareness_context().is_some());
-        request("system.awareness.set", json!({"enabled": false}));
-        assert!(awareness_context().is_none());
+    fn awareness_text_lists_only_what_was_enabled_and_never_claims_more() {
+        let mut settings = Settings::default();
+        let off = awareness_context(&settings);
+        assert!(off.contains("has not turned on any activity source"));
+        assert!(off.contains("never claim you can see anything"));
+        settings.awareness.music = true;
+        let on = awareness_context(&settings);
+        assert!(on.starts_with("Activity the user chose to share"));
+        assert!(!on.contains("Open windows"));
+        assert!(on.contains("only see titles and names"));
         let text = describe_awareness(
-            Some("firefox"),
-            &[loveme_system::apps::AppUsage {
+            Some(&[activity::Window {
+                class: "zen".into(),
+                title: "Rust docs".into(),
+                focused: true,
+            }]),
+            Some(&[apps::AppUsage {
                 name: "firefox".into(),
                 memory_mb: 900,
+            }]),
+            Some(&[activity::Media {
+                player: "spotify".into(),
+                artist: "Band".into(),
+                title: "Song".into(),
+            }]),
+            &[activity::Project {
+                name: "loveme".into(),
+                branch: "main".into(),
+                commits: vec!["feat: x".into()],
+                changed_files: vec!["a.rs".into()],
             }],
+            true,
         );
-        assert!(text.contains("Focused app: firefox."));
-        assert!(text.contains("firefox (900 MB)"));
-        assert!(text.contains("only see app names"));
+        for expected in [
+            "zen: \"Rust docs\" [focused]",
+            "firefox (900 MB)",
+            "\"Song\" by Band in spotify",
+            "Project loveme (branch main): recent commits: feat: x",
+            "Uncommitted files: a.rs",
+        ] {
+            assert!(text.contains(expected), "{expected}");
+        }
     }
 }

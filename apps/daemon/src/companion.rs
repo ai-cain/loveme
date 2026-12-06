@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-pub const METHODS: [&str; 2] = ["settings.get", "settings.set"];
+pub const METHODS: [&str; 3] = ["settings.get", "settings.set", "awareness.preview"];
 const FILE: &str = "settings.json";
 const DEFAULT_NAME: &str = "Loveme";
 const MAX_NAME_CHARS: usize = 40;
@@ -61,6 +61,80 @@ pub const MODES: [Mode; 4] = [
     },
 ];
 
+const MAX_LIST: usize = 20;
+
+/// Which activity sources the user allowed. Everything is off by default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Awareness {
+    pub apps: bool,
+    pub windows: bool,
+    pub music: bool,
+    /// Absolute paths of git repositories to read commit titles from.
+    pub projects: Vec<String>,
+    /// Anything containing one of these words is dropped before it is sent.
+    pub ignore: Vec<String>,
+}
+
+impl Awareness {
+    pub fn any(&self) -> bool {
+        self.apps || self.windows || self.music || !self.projects.is_empty()
+    }
+
+    fn apply(&mut self, patch: &Value) -> Result<(), &'static str> {
+        let object = patch.as_object().ok_or("Invalid awareness settings")?;
+        let mut next = self.clone();
+        for (key, value) in object {
+            match key.as_str() {
+                "apps" => next.apps = value.as_bool().ok_or("Invalid awareness flag")?,
+                "windows" => next.windows = value.as_bool().ok_or("Invalid awareness flag")?,
+                "music" => next.music = value.as_bool().ok_or("Invalid awareness flag")?,
+                "projects" => next.projects = string_list(value, valid_path)?,
+                "ignore" => next.ignore = string_list(value, valid_ignore)?,
+                _ => return Err("Unknown awareness setting"),
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "apps": self.apps,
+            "windows": self.windows,
+            "music": self.music,
+            "projects": self.projects,
+            "ignore": self.ignore,
+        })
+    }
+}
+
+fn string_list(value: &Value, valid: fn(&str) -> bool) -> Result<Vec<String>, &'static str> {
+    let items = value.as_array().ok_or("Invalid list")?;
+    if items.len() > MAX_LIST {
+        return Err("Too many entries");
+    }
+    let mut list = Vec::new();
+    for item in items {
+        let text = item
+            .as_str()
+            .map(str::trim)
+            .filter(|text| valid(text))
+            .ok_or("Invalid entry")?;
+        if !list.iter().any(|existing| existing == text) {
+            list.push(text.to_owned());
+        }
+    }
+    Ok(list)
+}
+
+fn valid_path(path: &str) -> bool {
+    path.starts_with('/') && path.len() <= 400 && !path.chars().any(char::is_control)
+}
+
+fn valid_ignore(word: &str) -> bool {
+    !word.is_empty() && word.chars().count() <= 60 && !word.chars().any(char::is_control)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub companion_name: String,
@@ -70,6 +144,7 @@ pub struct Settings {
     pub user_gender: String,
     pub mode: String,
     pub setup_done: bool,
+    pub awareness: Awareness,
     /// Model chosen per provider id. Absent means the provider's own default.
     pub models: BTreeMap<String, String>,
 }
@@ -82,6 +157,7 @@ impl Default for Settings {
             user_gender: "neutral".into(),
             mode: "companion".into(),
             setup_done: false,
+            awareness: Awareness::default(),
             models: BTreeMap::new(),
         }
     }
@@ -169,6 +245,7 @@ impl Settings {
             "user_gender": self.user_gender,
             "mode": self.mode,
             "setup_done": self.setup_done,
+            "awareness": self.awareness.to_json(),
             "models": self.models,
         })
     }
@@ -209,6 +286,7 @@ impl Settings {
                     next.mode = mode.ok_or("Unknown mode")?.to_owned();
                 }
                 "setup_done" => next.setup_done = value.as_bool().ok_or("Invalid setup flag")?,
+                "awareness" => next.awareness.apply(value)?,
                 "models" => {
                     let models = value.as_object().ok_or("Invalid models")?;
                     let mut parsed = BTreeMap::new();
@@ -247,7 +325,7 @@ pub fn persona_prompt(settings: &Settings) -> String {
         _ => "Address the user with neutral wording where the language allows it.",
     };
     format!(
-        "You are {}, the user's desktop AI companion. {own} {theirs} {}",
+        "You are {}, the user's desktop AI companion. Your purpose is to be aware of what the user is doing on their computer (their browser, code, music and apps), but only through the activity sources they chose to turn on, and to react like a companion who pays attention. {own} {theirs} {}",
         settings.companion_name,
         settings.mode().prompt
     )
@@ -334,6 +412,13 @@ fn execute(method: &str, params: &Value, directory: &Path) -> Result<Value, &'st
                 .save(directory)
                 .map_err(|_| "Settings could not be saved")?;
             Ok(json!({"settings": settings.to_json()}))
+        }
+        "awareness.preview" => {
+            if !(params.is_null() || params.as_object().is_some_and(Map::is_empty)) {
+                return Err("Invalid settings request");
+            }
+            let settings = Settings::load(directory);
+            Ok(json!({"text": crate::system::awareness_context(&settings)}))
         }
         _ => Err("Invalid settings request"),
     }
@@ -438,6 +523,41 @@ mod tests {
         assert_eq!(settings.user_gender, "neutral");
         assert_eq!(settings.companion_name, "Ana");
         assert!(settings.setup_done);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn awareness_is_off_by_default_validated_and_persisted() {
+        let directory = scratch("awareness");
+        let mut settings = Settings::default();
+        assert!(!settings.awareness.any());
+        settings
+            .apply(&json!({"awareness": {"windows": true, "music": true, "projects": ["/home/u/code/app", "/home/u/code/app"], "ignore": ["bank", "whatsapp"]}}))
+            .unwrap();
+        assert!(settings.awareness.any() && settings.awareness.windows && !settings.awareness.apps);
+        assert_eq!(
+            settings.awareness.projects,
+            vec!["/home/u/code/app".to_owned()]
+        );
+        settings.save(&directory).unwrap();
+        assert_eq!(Settings::load(&directory).awareness, settings.awareness);
+        // A partial patch keeps the other sources as they were.
+        settings
+            .apply(&json!({"awareness": {"windows": false}}))
+            .unwrap();
+        assert!(settings.awareness.music && !settings.awareness.windows);
+        let before = settings.clone();
+        for bad in [
+            json!({"awareness": {"windows": "yes"}}),
+            json!({"awareness": {"projects": ["relative/path"]}}),
+            json!({"awareness": {"projects": [1]}}),
+            json!({"awareness": {"ignore": [""]}}),
+            json!({"awareness": {"mystery": true}}),
+            json!({"awareness": 5}),
+        ] {
+            assert!(settings.apply(&bad).is_err(), "{bad}");
+            assert_eq!(settings, before);
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

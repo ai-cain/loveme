@@ -213,3 +213,11 @@ footer span { color: var(--accent); }
 .settings-card .model-setting { margin-top: 16px; }
 .settings-card .choice-group legend { margin-bottom: 9px; }
 .settings-card .awareness-row .new-chat:not(:disabled) { background: var(--accent-bg); }
+
+.source-list { display: grid; gap: 10px; margin-top: 16px; }
+.source-row { align-items: flex-start; line-height: 1.5; }
+.source-row input { flex: none; margin-top: 1px; }
+.path-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.path-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--sub); }
+.path-list code { overflow-wrap: anywhere; }
+.preview-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.6; color: var(--sub); background: var(--input); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin: 6px 0 0; }
