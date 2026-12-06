@@ -76,9 +76,10 @@ impl CloudProvider {
     /// The model to show the user; the Claude CLI reports its own after a reply.
     fn display_model(&self) -> String {
         match self {
-            Self::Claude(cli) => cli
-                .last_model()
-                .unwrap_or_else(|| "Claude default model".to_owned()),
+            Self::Claude(cli) => cli.last_model().unwrap_or_else(|| {
+                cli.chosen_model()
+                    .unwrap_or_else(|| "Claude default model".to_owned())
+            }),
             other => other.model().to_owned(),
         }
     }
@@ -287,6 +288,16 @@ async fn serve(
                                     .as_ref()
                                     .map(|cloud| cloud.provider.display_model())),
                             );
+                            if let Some(CloudProvider::Claude(cli)) =
+                                cloud.as_deref().map(|cloud| &cloud.provider)
+                            {
+                                result.insert(
+                                    "model_choice".into(),
+                                    serde_json::json!(cli.chosen_model()),
+                                );
+                                result
+                                    .insert("models".into(), serde_json::json!(ClaudeCli::MODELS));
+                            }
                         }
                     }
                     if hello_requested {

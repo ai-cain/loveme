@@ -26,6 +26,7 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 pub struct ClaudeCli {
     program: String,
     observed_model: Arc<Mutex<Option<String>>>,
+    chosen_model: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for ClaudeCli {
@@ -43,7 +44,30 @@ impl ClaudeCli {
         Self {
             program: program.into(),
             observed_model: Arc::new(Mutex::new(None)),
+            chosen_model: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Model aliases the CLI understands; anything else is rejected.
+    pub const MODELS: [&'static str; 3] = ["opus", "sonnet", "haiku"];
+
+    /// Pick a model alias, or `None` to use the CLI's own default.
+    pub fn set_model(&self, alias: Option<&str>) -> bool {
+        if alias.is_some_and(|alias| !Self::MODELS.contains(&alias)) {
+            return false;
+        }
+        if let Ok(mut chosen) = self.chosen_model.lock() {
+            *chosen = alias.map(str::to_owned);
+            if let Ok(mut observed) = self.observed_model.lock() {
+                *observed = None;
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn chosen_model(&self) -> Option<String> {
+        self.chosen_model.lock().ok()?.clone()
     }
 
     /// The model the CLI reported on its latest reply, once there has been one.
@@ -80,6 +104,9 @@ impl ClaudeCli {
             .kill_on_drop(true);
         if let Some(system) = system {
             command.args(["--system-prompt", system]);
+        }
+        if let Some(model) = self.chosen_model() {
+            command.args(["--model", &model]);
         }
         let mut child = command.spawn().map_err(|_| OpenRouterError::Unavailable)?;
         let mut stdin = child.stdin.take().ok_or(OpenRouterError::Unavailable)?;
@@ -323,6 +350,29 @@ echo '{"type":"result","is_error":false,"result":"ok"}'"#,
         let receiver = start(&provider, CancellationToken::new()).await;
         assert_eq!(collect(receiver).await, vec![Ok("ok".to_owned())]);
         assert_eq!(provider.last_model().as_deref(), Some("claude-test-1"));
+    }
+
+    #[test]
+    fn only_known_model_aliases_can_be_chosen() {
+        let provider = ClaudeCli::with_program("claude");
+        assert_eq!(provider.chosen_model(), None);
+        assert!(provider.set_model(Some("haiku")));
+        assert_eq!(provider.chosen_model().as_deref(), Some("haiku"));
+        assert!(!provider.set_model(Some("--dangerously-skip-permissions")));
+        assert_eq!(provider.chosen_model().as_deref(), Some("haiku"));
+        assert!(provider.set_model(None));
+        assert_eq!(provider.chosen_model(), None);
+    }
+
+    #[tokio::test]
+    async fn passes_the_chosen_model_to_the_cli() {
+        let (_dir, provider) = fake(
+            r#"for arg in "$@"; do last="$prev"; prev="$arg"; if [ "$last" = "--model" ]; then model="$arg"; fi; done
+printf '{"type":"result","is_error":false,"result":"%s"}\n' "$model""#,
+        );
+        assert!(provider.set_model(Some("sonnet")));
+        let receiver = start(&provider, CancellationToken::new()).await;
+        assert_eq!(collect(receiver).await, vec![Ok("sonnet".to_owned())]);
     }
 
     #[tokio::test]

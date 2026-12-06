@@ -27,6 +27,7 @@ async fn daemon_request(
         "system.awareness.set",
         "provider.list",
         "provider.set",
+        "provider.model.set",
     ];
     if !METHODS.contains(&method.as_str()) || id.is_empty() || id.len() > 256 {
         return Err("Invalid request".into());

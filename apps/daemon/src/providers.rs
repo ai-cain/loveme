@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-pub const METHODS: [&str; 2] = ["provider.list", "provider.set"];
+pub const METHODS: [&str; 3] = ["provider.list", "provider.set", "provider.model.set"];
 
 /// The active chat connection. `name` is `"none"` until one is chosen.
 pub struct Selection {
@@ -304,6 +304,29 @@ fn execute(
             }
             Ok(json!({"active": name}))
         }
+        "provider.model.set" => {
+            let object = params
+                .as_object()
+                .filter(|value| value.len() == 1)
+                .ok_or_else(invalid)?;
+            let alias = match object.get("model").ok_or_else(invalid)? {
+                Value::Null => None,
+                Value::String(alias) => Some(alias.as_str()),
+                _ => return Err(invalid()),
+            };
+            let (cloud, _) = handle.current();
+            let Some(CloudProvider::Claude(cli)) = cloud.as_deref().map(|cloud| &cloud.provider)
+            else {
+                return Err((
+                    "PROVIDER_UNAVAILABLE",
+                    "Model choice is only available for Claude CLI".to_owned(),
+                ));
+            };
+            if !cli.set_model(alias) {
+                return Err(invalid());
+            }
+            Ok(json!({"model_choice": alias}))
+        }
         _ => Err(invalid()),
     }
 }
@@ -367,6 +390,41 @@ mod tests {
             Some("PROVIDER_UNAVAILABLE")
         );
         assert_eq!(handle.current().1, "none");
+    }
+
+    #[test]
+    fn model_choice_requires_the_claude_connection_and_a_known_alias() {
+        let handle = ProviderHandle::new(Selection::none(), None);
+        let code = |params: Value| {
+            respond(request("provider.model.set", params), &handle)
+                .error
+                .map(|error| error.code)
+        };
+        assert_eq!(
+            code(json!({"model": "haiku"})).as_deref(),
+            Some("PROVIDER_UNAVAILABLE")
+        );
+        let claude = ProviderHandle::from(Some(Arc::new(CloudState {
+            provider: CloudProvider::Claude(ClaudeCli::new()),
+            active: Mutex::new(HashMap::new()),
+            cancellations: Mutex::new(HashMap::new()),
+        })));
+        let set = |params: Value| respond(request("provider.model.set", params), &claude);
+        assert_eq!(
+            set(json!({"model": "haiku"})).result,
+            Some(json!({"model_choice": "haiku"}))
+        );
+        assert_eq!(
+            set(json!({"model": "gpt-9"}))
+                .error
+                .map(|error| error.code)
+                .as_deref(),
+            Some("INVALID_ARGUMENT")
+        );
+        assert_eq!(
+            set(json!({"model": null})).result,
+            Some(json!({"model_choice": null}))
+        );
     }
 
     #[test]

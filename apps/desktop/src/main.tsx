@@ -34,6 +34,8 @@ function App() {
   const [awareness, setAwareness] = useState(false);
   const [noProvider, setNoProvider] = useState(false);
   const [model, setModel] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const [modelChoice, setModelChoice] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [connected, setConnected] = useState(false);
@@ -128,11 +130,17 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    void request<{ provider?: string; model?: string | null }>("status.get", {}).then((status) => {
+    void request<{ provider?: string; model?: string | null; models?: string[]; model_choice?: string | null }>("status.get", {}).then((status) => {
       if (!active) return;
       setProvider(providerInfo(status.provider));
       setNoProvider(status.provider === "none");
       setModel(status.model ?? "");
+      setModels(status.models ?? []);
+      setModelChoice(status.model_choice ?? "");
+      const remembered = localStorage.getItem("loveme.claudeModel");
+      if (status.provider === "claude" && remembered && status.model_choice !== remembered) {
+        void request("provider.model.set", { model: remembered }).then(() => refreshModel()).catch(() => undefined);
+      }
     }).catch(() => { if (active) setProvider(null); });
     return () => { active = false; };
   }, []);
@@ -274,9 +282,22 @@ function App() {
 
   async function refreshModel() {
     try {
-      const status = await request<{ model?: string | null }>("status.get", {});
+      const status = await request<{ model?: string | null; models?: string[]; model_choice?: string | null }>("status.get", {});
       setModel(status.model ?? "");
+      setModels(status.models ?? []);
+      setModelChoice(status.model_choice ?? "");
     } catch { /* the model label is informational */ }
+  }
+
+  async function chooseModel(value: string) {
+    try {
+      await request("provider.model.set", { model: value === "" ? null : value });
+      if (value === "") localStorage.removeItem("loveme.claudeModel"); else localStorage.setItem("loveme.claudeModel", value);
+      await refreshModel();
+      setNotice(value === "" ? "Using Claude's default model." : `Claude will answer with ${value}.`);
+    } catch (error) {
+      setNotice(`Could not change the model. ${String(error)}`);
+    }
   }
 
   async function providerChanged(id: string) {
@@ -369,6 +390,7 @@ function App() {
               <div className={`provider-detail provider-detail-${provider?.id ?? "none"}`}><span className={`provider-orb ${provider?.id === "mock" ? "is-mock" : provider ? "is-online" : ""}`} /><div><strong>{provider ? provider.id === "mock" ? "Mock provider" : provider.name : "Not connected"}</strong><small>{provider ? provider.id === "mock" ? "Replies are simulated; connect a model for real chat." : "Cloud model · your messages are sent to this provider." : "Start the Loveme service to connect."}</small></div><span className="provider-badge">{provider?.id === "mock" ? "DEMO" : provider ? "ONLINE" : "OFFLINE"}</span></div>
               {provider?.notice && <p className="provider-privacy">{provider.notice}</p>}
               {provider && model && <p className="provider-privacy">Model: <strong>{model}</strong></p>}
+              {models.length > 0 && <div className="preference-field"><label htmlFor="claude-model">Claude model</label><select id="claude-model" value={modelChoice} onChange={(event) => void chooseModel(event.target.value)}><option value="">Default for your account</option>{models.map((alias) => <option key={alias} value={alias}>{alias.charAt(0).toUpperCase() + alias.slice(1)}</option>)}</select></div>}
               <div className="awareness-row"><button type="button" className="new-chat" onClick={() => { setPickerOpen(true); navigate("chat"); }}>Change provider</button></div>
             </section>
           </div>}
