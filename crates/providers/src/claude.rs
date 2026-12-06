@@ -7,7 +7,11 @@
 
 use crate::openrouter::{CloudMessage, OpenRouterError, MAX_CONTEXT_BYTES, MAX_CONTEXT_MESSAGES};
 use serde_json::Value;
-use std::{process::Stdio, time::Duration};
+use std::{
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
@@ -21,6 +25,7 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 
 pub struct ClaudeCli {
     program: String,
+    observed_model: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for ClaudeCli {
@@ -37,7 +42,13 @@ impl ClaudeCli {
     fn with_program(program: &str) -> Self {
         Self {
             program: program.into(),
+            observed_model: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// The model the CLI reported on its latest reply, once there has been one.
+    pub fn last_model(&self) -> Option<String> {
+        self.observed_model.lock().ok()?.clone()
     }
 
     pub async fn chat_messages(
@@ -78,8 +89,9 @@ impl ClaudeCli {
             .map_err(|_| OpenRouterError::Unavailable)?;
         drop(stdin);
         let (sender, receiver) = mpsc::channel(16);
+        let observed = self.observed_model.clone();
         tokio::spawn(async move {
-            let outcome = read_output(&mut child, &sender, &cancel).await;
+            let outcome = read_output(&mut child, &sender, &cancel, &observed).await;
             if let Err(error) = outcome {
                 let _ = child.kill().await;
                 let _ = sender.send(Err(error)).await;
@@ -155,6 +167,7 @@ async fn read_output(
     child: &mut Child,
     sender: &mpsc::Sender<Result<String, OpenRouterError>>,
     cancel: &CancellationToken,
+    observed: &Mutex<Option<String>>,
 ) -> Result<(), OpenRouterError> {
     let stdout = child.stdout.take().ok_or(OpenRouterError::Unavailable)?;
     let mut lines = BufReader::new(stdout);
@@ -187,6 +200,15 @@ async fn read_output(
                     streamed = true;
                     if sender.send(Ok(text.to_owned())).await.is_err() {
                         return Ok(());
+                    }
+                }
+            }
+            Some("stream_event") if event["event"]["type"] == "message_start" => {
+                if let (Some(model), Ok(mut slot)) =
+                    (event["event"]["message"]["model"].as_str(), observed.lock())
+                {
+                    if !model.is_empty() && model.len() <= 128 {
+                        *slot = Some(model.to_owned());
                     }
                 }
             }
@@ -289,6 +311,18 @@ echo '{"type":"result","is_error":false,"result":"hola mundo"}'"#,
             collect(receiver).await,
             vec![Ok("hola".to_owned()), Ok(" mundo".to_owned())]
         );
+    }
+
+    #[tokio::test]
+    async fn remembers_the_model_the_cli_reports() {
+        let (_dir, provider) = fake(
+            r#"echo '{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-test-1"}}}'
+echo '{"type":"result","is_error":false,"result":"ok"}'"#,
+        );
+        assert_eq!(provider.last_model(), None);
+        let receiver = start(&provider, CancellationToken::new()).await;
+        assert_eq!(collect(receiver).await, vec![Ok("ok".to_owned())]);
+        assert_eq!(provider.last_model().as_deref(), Some("claude-test-1"));
     }
 
     #[tokio::test]

@@ -73,6 +73,16 @@ impl CloudProvider {
         }
     }
 
+    /// The model to show the user; the Claude CLI reports its own after a reply.
+    fn display_model(&self) -> String {
+        match self {
+            Self::Claude(cli) => cli
+                .last_model()
+                .unwrap_or_else(|| "Claude default model".to_owned()),
+            other => other.model().to_owned(),
+        }
+    }
+
     fn model(&self) -> &'static str {
         match self {
             Self::OpenRouter(_) => "openrouter/free",
@@ -271,6 +281,12 @@ async fn serve(
                             .and_then(|value| value.as_object_mut())
                         {
                             result.insert("provider".into(), serde_json::json!(selected));
+                            result.insert(
+                                "model".into(),
+                                serde_json::json!(cloud
+                                    .as_ref()
+                                    .map(|cloud| cloud.provider.display_model())),
+                            );
                         }
                     }
                     if hello_requested {

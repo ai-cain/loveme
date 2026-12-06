@@ -33,6 +33,7 @@ function App() {
   const conversation = useRef(localStorage.getItem("loveme.conversation") || "default");
   const [awareness, setAwareness] = useState(false);
   const [noProvider, setNoProvider] = useState(false);
+  const [model, setModel] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [connected, setConnected] = useState(false);
@@ -127,10 +128,11 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    void request<{ provider?: string }>("status.get", {}).then((status) => {
+    void request<{ provider?: string; model?: string | null }>("status.get", {}).then((status) => {
       if (!active) return;
       setProvider(providerInfo(status.provider));
       setNoProvider(status.provider === "none");
+      setModel(status.model ?? "");
     }).catch(() => { if (active) setProvider(null); });
     return () => { active = false; };
   }, []);
@@ -189,6 +191,7 @@ function App() {
         setLive({ user: text, assistant: "" });
         setInput("");
         await invoke("daemon_chat_stream", { id, text, conversationId: conversation.current, expectedProvider: provider?.id ?? "" });
+        void refreshModel();
       } else {
         result = await request<{ updated?: boolean }>(method, params, id);
       }
@@ -269,8 +272,16 @@ function App() {
     } finally { setSavingProfile(false); }
   }
 
+  async function refreshModel() {
+    try {
+      const status = await request<{ model?: string | null }>("status.get", {});
+      setModel(status.model ?? "");
+    } catch { /* the model label is informational */ }
+  }
+
   async function providerChanged(id: string) {
     setProvider(providerInfo(id));
+    void refreshModel();
     setNoProvider(false);
     setPickerOpen(false);
     setNotice(`Now chatting through ${providerInfo(id)?.name ?? id}.`);
@@ -323,7 +334,7 @@ function App() {
       <header className="top"><div><p className="eyebrow">YOUR LITTLE CORNER</p><h1>{page === "chat" ? "A moment together." : page === "tasks" ? "A little more organised." : page === "memory" ? "Things worth remembering." : "Your companion, your way."}</h1><p className="subtitle">{page === "chat" ? "A little company for whatever you’re working on." : page === "tasks" ? "Keep track of what you want to do." : page === "memory" ? "A space for the things you choose to share." : "A few little details to make this feel like yours."}</p></div><button className="refresh" onClick={() => void load(page, after)} disabled={busy || loading} aria-label="Refresh current view">↻</button></header>
       {notice && <div className="notice" role="status">{notice}</div>}
       <section className={`panel panel-${page}`} aria-label={page}>
-        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>+ New chat</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · cloud` : "Provider unavailable"}</span></div>}</div>
+        <div className="panel-heading"><div><span className="panel-icon">{page === "chat" ? "♡" : page === "tasks" ? "✓" : page === "memory" ? "✳" : "⚙"}</span><strong>{page === "chat" ? "Conversation" : page === "tasks" ? "Your tasks" : page === "memory" ? "Your memories" : "Profile & preferences"}</strong></div>{page === "chat" && <div className="panel-actions"><button type="button" className="new-chat" disabled={busy || loading} onClick={() => void newChat()}>+ New chat</button><span className={`pill ${provider?.id === "mock" ? "pill-mock" : ""}`}>{provider ? provider.id === "mock" ? "Mock mode · simulated" : `${provider.name} · ${model || "cloud"}` : "Provider unavailable"}</span></div>}</div>
         {page === "chat" && provider?.notice && <p className="consent-note" role="status">{provider.notice}</p>}
         <div className="content" ref={scroller} onScroll={(event) => { const el = event.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
           {page === "chat" && (noProvider || pickerOpen) && <ProviderPicker request={request} required={noProvider} onChanged={(id) => void providerChanged(id)} onClose={() => setPickerOpen(false)} />}
@@ -357,6 +368,7 @@ function App() {
               <div className="settings-card-heading"><span className="settings-icon">◉</span><div><h2 id="provider-title">Your AI connection</h2><p>Loveme uses the provider selected by the daemon.</p></div></div>
               <div className={`provider-detail provider-detail-${provider?.id ?? "none"}`}><span className={`provider-orb ${provider?.id === "mock" ? "is-mock" : provider ? "is-online" : ""}`} /><div><strong>{provider ? provider.id === "mock" ? "Mock provider" : provider.name : "Not connected"}</strong><small>{provider ? provider.id === "mock" ? "Replies are simulated; connect a model for real chat." : "Cloud model · your messages are sent to this provider." : "Start the Loveme service to connect."}</small></div><span className="provider-badge">{provider?.id === "mock" ? "DEMO" : provider ? "ONLINE" : "OFFLINE"}</span></div>
               {provider?.notice && <p className="provider-privacy">{provider.notice}</p>}
+              {provider && model && <p className="provider-privacy">Model: <strong>{model}</strong></p>}
               <div className="awareness-row"><button type="button" className="new-chat" onClick={() => { setPickerOpen(true); navigate("chat"); }}>Change provider</button></div>
             </section>
           </div>}
